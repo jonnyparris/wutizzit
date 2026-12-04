@@ -497,6 +497,7 @@ describe('privacy and canvas', () => {
 		await players[1].client.state((s) => s.theme === 'kitchen');
 		players[0].client.send({ type: 'start', settings: { maxRounds: 2 }, theme: 'kitchen' });
 		expect((await players[1].client.state((s) => s.phase === 'choosing')).theme).toBeNull();
+		await players[0].client.next((m) => m.type === 'notice' && /needs a custom word list/.test(m.text));
 	});
 
 	it('survives eviction: room state is rebuilt from storage', async () => {

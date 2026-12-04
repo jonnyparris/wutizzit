@@ -7,6 +7,7 @@ import {
 	cleanCustomWords,
 	cleanDrawOp,
 	cleanSettings,
+	cleanTheme,
 	cleanUsername,
 	guesserPoints,
 	isCloseGuess,
@@ -131,5 +132,16 @@ describe('input cleaning', () => {
 		expect(cleanDrawOp({ k: 'fill', s: 2, c: '#000000', x: 5, y: 5 })).toEqual({ k: 'fill', s: 2, c: '#000000', x: 5, y: 5 });
 		expect(cleanDrawOp({ k: 'fill', s: 2, c: '#000000', x: 5000, y: 5 })).toBeNull();
 		expect(cleanDrawOp({ k: 'nope' })).toBeNull();
+	});
+});
+
+describe('themes', () => {
+	it('collapses whitespace, drops control characters and keeps emoji whole at the limit', () => {
+		expect(cleanTheme('  things in\na\u0007 kitchen ')).toBe('things in a kitchen');
+		expect(cleanTheme('   ')).toBeNull();
+		expect(cleanTheme(42)).toBeNull();
+		const cut = cleanTheme(`${'a'.repeat(79)}😀😀`)!;
+		expect([...cut]).toHaveLength(80);
+		expect(cut.endsWith('😀')).toBe(true);
 	});
 });

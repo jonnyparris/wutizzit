@@ -69,6 +69,8 @@ const BOT_REVISIONS = 2;
 // A bot turn costs up to 4 model calls (draft, careful plan, 2 redraws) plus a few Clef checks;
 // a guess is one Clef call, plus a vision call when Clef isn't sure.
 const ROOM_AI_LIMITS = { free: 1500, paid: 300, clef: 5000 } as const;
+/** Themed word lists a room can ask the AI for each day (each is one call, but a long reply). */
+const WORD_LISTS_PER_DAY = 20;
 const utcDay = () => new Date().toISOString().slice(0, 10);
 /** Shape drawings are replayed over roughly this long so everyone watches them appear. */
 const REPLAY_TARGET_MS = 14_000;
@@ -182,7 +184,7 @@ interface RoomState {
 	/** Team games: how often each player has drawn, which team drew last, and banked team points. */
 	teamTurns?: { last: 'A' | 'B' | null; draws: Record<string, number>; points: { A: number; B: number } };
 	/** AI calls this room made today. */
-	aiSpend?: { day: string; free: number; paid: number; clef?: number };
+	aiSpend?: { day: string; free: number; paid: number; clef?: number; wordLists?: number };
 	/** ipHash → ban expiry. */
 	bans: Record<string, number>;
 	round: RoundRec | null;
@@ -632,7 +634,7 @@ export class GameRoomObject extends DurableObject<Env> {
 			case 'generate-words':
 				// Each one is a model call: a few in a row, then one every 20 seconds.
 				if (this.allow(`gw:${playerId}`, 3, 0.05)) return this.onGenerateWords(playerId, msg.theme);
-				return this.notify(playerId, 'Give the word generator a moment before asking again.');
+				return this.sendTo(playerId, { type: 'generated-words', theme: cleanTheme(msg.theme), error: 'Give the word generator a moment before asking again.' });
 			case 'pause':
 				return this.onPause(playerId);
 			case 'kick':
@@ -900,28 +902,40 @@ export class GameRoomObject extends DurableObject<Env> {
 		await this.commit();
 	}
 
-	/** The AI writes a custom word list for the host's theme. Only the host gets the words. */
+	/**
+	 * The AI writes a custom word list for the host's theme. Only the host gets the words. Every
+	 * reply, success or not, is a `generated-words` message, so the client knows the request ended.
+	 */
 	private async onGenerateWords(playerId: string, raw: unknown) {
 		const s = this.state!;
-		if (s.ownerId !== playerId) return this.notify(playerId, 'Only the host can make a word list.');
-		if (s.phase !== 'lobby') return this.notify(playerId, 'You can change the words in the lobby.');
 		const theme = cleanTheme(raw);
-		if (!theme) return this.notify(playerId, 'Type a theme first, like "things in a kitchen".');
-		if (this.writingWords) return this.notify(playerId, 'Still writing the last list.');
-		if (!(await this.spendAi(null, 'free'))) return this.notify(playerId, 'The word generator is out of energy for today. Type your own words instead.');
+		const fail = (error: string) => this.sendTo(playerId, { type: 'generated-words', theme, error });
+		if (s.ownerId !== playerId) return fail('Only the host can make a word list.');
+		if (s.phase !== 'lobby') return fail('You can change the words in the lobby.');
+		if (!theme) return fail('Type a theme first, like "things in a kitchen".');
+		if (this.writingWords) return fail('Still writing the last list.');
+		const day = utcDay();
+		if (s.aiSpend?.day === day && (s.aiSpend.wordLists ?? 0) >= WORD_LISTS_PER_DAY) {
+			return fail(`That's ${WORD_LISTS_PER_DAY} word lists today. Type your own words instead.`);
+		}
+		// Taken before the first await: the budget check is an RPC, and other messages run meanwhile.
 		this.writingWords = true;
 		let words: string[] | null = null;
 		try {
+			if (!(await this.spendAi(null, 'free'))) return fail('The word generator is out of energy for today. Type your own words instead.');
+			if (this.state?.aiSpend) this.state.aiSpend.wordLists = (this.state.aiSpend.wordLists ?? 0) + 1;
 			words = await this.brain.words(theme);
 		} catch (err) {
-			console.warn(JSON.stringify({ msg: 'word generation failed', error: String(err) }));
+			console.warn(JSON.stringify({ msg: 'word generation failed', roomId: s.roomId, error: String(err), stack: (err as Error)?.stack }));
 		} finally {
 			this.writingWords = false;
+			// The budget counters changed even if the model failed.
+			await this.commit();
 		}
-		// The budget counter changed even if the model failed.
-		await this.commit();
-		if (!this.state?.players[playerId]) return;
-		if (!words) return this.notify(playerId, "Couldn't think of words for that theme. Try again, or type your own.");
+		const now = this.state;
+		// Still the host, still in the lobby: otherwise the list is no use to anyone.
+		if (!now?.players[playerId] || now.ownerId !== playerId || now.phase !== 'lobby') return;
+		if (!words) return fail("Couldn't think of words for that theme. Try again, or type your own.");
 		this.sendTo(playerId, { type: 'generated-words', theme, words });
 	}
 
@@ -940,6 +954,7 @@ export class GameRoomObject extends DurableObject<Env> {
 		// A theme only describes a custom list. Clients that don't send one keep the lobby's theme.
 		const theme = rawTheme === undefined ? (s.theme ?? null) : cleanTheme(rawTheme);
 		s.theme = s.customWords ? theme : null;
+		if (theme && !s.customWords && rawTheme !== undefined) this.notify(playerId, 'A theme needs a custom word list, so this game uses the built-in words without one.');
 
 		for (const id of s.order) s.players[id].score = 0;
 		s.roundNumber = 0;

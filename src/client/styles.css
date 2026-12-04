@@ -423,7 +423,9 @@
 	}
 	.hint-word {
 		display: flex;
-		gap: 0.3rem;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 0.5rem 0.3rem;
 	}
 	.hint-slot {
 		display: grid;

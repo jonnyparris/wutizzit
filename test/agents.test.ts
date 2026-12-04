@@ -116,6 +116,7 @@ function installFakeBrain(roomId: string, answer: FakeAnswers) {
 			},
 			async words(theme: string) {
 				calls.words.push(theme);
+				if (theme === 'slow') await sleep(200);
 				return theme === 'nothing' ? null : ['fork', 'spoon', 'kettle', 'toaster', 'fridge'];
 			},
 		};
@@ -275,24 +276,51 @@ describe('themed word lists', () => {
 		const joined = await post(`/rooms/${roomId}/join`, { username: 'Bob' });
 		const bob = await Client.connect(roomId, joined.body.token);
 		await bob.next((m) => m.type === 'welcome');
+		const failed = (c: Client, re: RegExp) => c.next((m) => m.type === 'generated-words' && re.test(m.error ?? ''));
 
 		bob.send({ type: 'generate-words', theme: 'kitchen' });
-		await bob.next((m) => m.type === 'notice' && /Only the host/.test(m.text));
+		await failed(bob, /Only the host/);
 		client.send({ type: 'generate-words', theme: '   ' });
-		await client.next((m) => m.type === 'notice' && /Type a theme/.test(m.text));
+		await failed(client, /Type a theme/);
 
 		client.send({ type: 'generate-words', theme: '  things in a\nkitchen ' });
-		const reply = await client.next((m) => m.type === 'generated-words');
+		const reply = await client.next((m) => m.type === 'generated-words' && m.words);
 		expect(reply).toEqual({ type: 'generated-words', theme: 'things in a kitchen', words: ['fork', 'spoon', 'kettle', 'toaster', 'fridge'] });
 		expect(calls.words).toEqual(['things in a kitchen']);
 		await sleep(50);
-		expect(bob.messages.some((m) => m.type === 'generated-words')).toBe(false);
+		expect(bob.messages.some((m) => m.type === 'generated-words' && m.words)).toBe(false);
 		await inRoom(roomId, (obj) => {
-			expect(obj.state.aiSpend.free).toBe(1);
+			expect(obj.state.aiSpend).toMatchObject({ free: 1, wordLists: 1 });
 		});
 
 		client.send({ type: 'generate-words', theme: 'nothing' });
-		await client.next((m) => m.type === 'notice' && /Couldn't think of words/.test(m.text));
+		await failed(client, /Couldn't think of words/);
+	});
+
+	it('writes one list at a time, caps lists per day, and only in the lobby', async () => {
+		const { roomId, client } = await humanRoom();
+		const calls = await installFakeBrain(roomId, {});
+		client.send({ type: 'generate-words', theme: 'slow' });
+		client.send({ type: 'generate-words', theme: 'slow' });
+		await client.next((m) => m.type === 'generated-words' && /Still writing/.test(m.error ?? ''));
+		await client.next((m) => m.type === 'generated-words' && m.words);
+		expect(calls.words).toHaveLength(1);
+
+		await inRoom(roomId, (obj) => {
+			obj.state.aiSpend.wordLists = 20;
+		});
+		client.send({ type: 'generate-words', theme: 'kitchen' });
+		await client.next((m) => m.type === 'generated-words' && /20 word lists today/.test(m.error ?? ''));
+		expect(calls.words).toHaveLength(1);
+
+		await inRoom(roomId, (obj) => {
+			obj.state.aiSpend.wordLists = 0;
+			obj.state.phase = 'drawing';
+			obj.buckets.clear(); // A fourth request in a row would hit the rate limit instead.
+		});
+		client.send({ type: 'generate-words', theme: 'kitchen' });
+		await client.next((m) => m.type === 'generated-words' && /in the lobby/.test(m.error ?? ''));
+		expect(calls.words).toHaveLength(1);
 	});
 
 	it('tells bots the theme when they guess', async () => {

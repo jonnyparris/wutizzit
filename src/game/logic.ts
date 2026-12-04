@@ -158,7 +158,8 @@ export function cleanCustomWords(raw: unknown): string[] | null {
 export function cleanTheme(raw: unknown): string | null {
 	if (typeof raw !== 'string') return null;
 	// Whitespace first, so a line break becomes a space rather than vanishing with the control characters.
-	const theme = raw.replace(/\s+/g, ' ').replace(/[\p{C}]/gu, '').trim().slice(0, LIMITS.themeMax).trim();
+	// Cut by code points, so an emoji at the limit isn't split in half.
+	const theme = [...raw.replace(/\s+/g, ' ').replace(/[\p{C}]/gu, '').trim()].slice(0, LIMITS.themeMax).join('').trim();
 	return theme.length > 0 ? theme : null;
 }
 

@@ -88,7 +88,7 @@ function lookupLinks(word, cls = 'lookup') {
 }
 
 // Heckling as the clock runs down. Stage: "half" (halfway), "late" (20 s), "ten", "five".
-// "lonely" replaces the guesser lines when most of the room already got it.
+// "lonely" replaces the guesser lines when everyone else already got it.
 const TAUNTS = {
 	drawer: {
 		half: ['Halfway. Bold of you to leave so much white space.', 'Picasso had years. You have half a minute.', 'Halfway there. Is it a hat? It looks like a hat.'],
@@ -981,10 +981,6 @@ class GameClient {
 					this.sound.play('close');
 					this.nudge(this.el.wordHint, 'wiggle');
 				}
-				if (this.generating) {
-					this.setGenerating(false);
-					this.el.generateStatus.textContent = msg.text;
-				}
 				break;
 			case 'generated-words':
 				this.onGeneratedWords(msg);
@@ -1003,6 +999,8 @@ class GameClient {
 
 		if (phaseChanged) {
 			if (next.phase === 'choosing' || (next.phase === 'lobby' && prev?.phase !== 'lobby')) this.board.clearLocal();
+			// Round numbers restart each game, so the "already heckled" marks must too.
+			if (next.phase === 'choosing') this.taunted.clear();
 			if (!initial) {
 				if (next.phase === 'choosing') this.sound.play(isDrawer ? 'your-turn' : 'round-start');
 				if (next.phase === 'intermission') this.sound.play('round-end');
@@ -1638,7 +1636,7 @@ class GameClient {
 			this.addChat({ kind: 'notice', text: 'Custom lists need at least 5 words. Still using the previous list.', ts: Date.now() }, false);
 			return;
 		}
-		const theme = this.el.wordTheme.value.replace(/\s+/g, ' ').trim().slice(0, 80) || null;
+		const theme = [...this.el.wordTheme.value.replace(/\s+/g, ' ').trim()].slice(0, 80).join('').trim() || null;
 		if (theme && !words.length) this.addChat({ kind: 'notice', text: 'A theme needs a custom word list. Add words, or let the AI write them.', ts: Date.now() }, false);
 		this.customWords = words.length ? words : null;
 		this.customTheme = this.customWords ? theme : null;
@@ -1680,22 +1678,26 @@ class GameClient {
 		}
 	}
 
+	/** The server's answer to "Write words": a list, or an error. */
 	onGeneratedWords(msg) {
 		this.setGenerating(false);
+		if (typeof msg.error === 'string') {
+			this.el.generateStatus.textContent = msg.error;
+			if (!this.el.wordsModal.open) this.addChat({ kind: 'notice', text: msg.error, ts: Date.now() }, false);
+			return;
+		}
 		if (!Array.isArray(msg.words)) return;
+		// The game moved on (or someone else is host now): the list is no use.
+		if (this.state?.phase !== 'lobby' || !this.state.you.isOwner) return;
+		if (!this.el.wordsModal.open) {
+			// Closed while waiting: reopen it with the list.
+			this.el.wordsModal.returnValue = '';
+			this.el.wordsModal.showModal();
+		}
 		if (!this.el.wordTheme.value.trim()) this.el.wordTheme.value = msg.theme;
 		this.el.wordsText.value = msg.words.join('\n');
 		this.updateWordCount();
 		this.el.generateStatus.textContent = `Wrote ${msg.words.length} words. Edit them if you like, then save.`;
-		if (!this.el.wordsModal.open) {
-			// Closed while waiting: reopen it with the list, unless the game has moved on.
-			if (this.state?.phase !== 'lobby' || !this.state.you.isOwner) return;
-			this.el.wordsModal.returnValue = '';
-			this.el.wordsModal.showModal();
-			this.el.wordTheme.value = msg.theme;
-			this.el.wordsText.value = msg.words.join('\n');
-			this.updateWordCount();
-		}
 	}
 
 	showWinner(results) {
@@ -1809,7 +1811,7 @@ class GameClient {
 		else if (s.round.guessed) role = 'guessed';
 		else {
 			const others = seated(s).filter((p) => p.id !== me && !p.isDrawer);
-			if (others.length && others.filter((p) => p.guessed).length >= Math.ceil(others.length / 2)) role = 'lonely';
+			if (others.length && others.every((p) => p.guessed)) role = 'lonely';
 		}
 		const pool = TAUNTS[role][hit[1]] ?? TAUNTS.guesser[hit[1]];
 		this.showTaunt(pick(pool.filter((t) => t !== this.lastTaunt).length ? pool.filter((t) => t !== this.lastTaunt) : pool), hit[1]);
