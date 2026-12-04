@@ -143,5 +143,7 @@ describe('themes', () => {
 		const cut = cleanTheme(`${'a'.repeat(79)}😀😀`)!;
 		expect([...cut]).toHaveLength(80);
 		expect(cut.endsWith('😀')).toBe(true);
+		expect(cleanTheme('a'.repeat(100_000))).toBe('a'.repeat(80));
+		expect(cleanTheme(`${' '.repeat(1000)}kitchen`)).toBe('kitchen');
 	});
 });

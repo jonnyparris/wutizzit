@@ -935,7 +935,8 @@ export class GameRoomObject extends DurableObject<Env> {
 		const now = this.state;
 		if (!now?.players[playerId]) return;
 		// Still the host, still in the lobby: otherwise the list is no use to anyone.
-		if (now.ownerId !== playerId || now.phase !== 'lobby') return fail('The game moved on, so the word list was dropped.');
+		if (now.ownerId !== playerId) return fail("You're no longer the host, so the word list was dropped.");
+		if (now.phase !== 'lobby') return fail('The game started, so the word list was dropped.');
 		if (!words) return fail("Couldn't think of words for that theme. Try again, or type your own.");
 		this.sendTo(playerId, { type: 'generated-words', theme, words });
 	}

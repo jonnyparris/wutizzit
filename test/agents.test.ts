@@ -319,11 +319,11 @@ describe('themed word lists', () => {
 			obj.buckets.clear();
 		});
 		client.send({ type: 'generate-words', theme: 'slow' });
-		await sleep(50);
+		for (let i = 0; i < 100 && calls.words.length < 2; i++) await sleep(5);
 		await inRoom(roomId, (obj) => {
 			obj.state.phase = 'drawing';
 		});
-		await client.next((m) => m.type === 'generated-words' && /moved on/.test(m.error ?? ''));
+		await client.next((m) => m.type === 'generated-words' && /game started/.test(m.error ?? ''));
 		expect(client.messages.filter((m) => m.type === 'generated-words' && m.words)).toHaveLength(1);
 		expect(calls.words).toHaveLength(2);
 

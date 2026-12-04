@@ -1882,6 +1882,11 @@ class GameClient {
 		});
 		e.chatInput.addEventListener('input', () => this.renderGuessPreview());
 		e.generateBtn.addEventListener('click', () => this.generateWords());
+		e.wordTheme.addEventListener('input', () => {
+			// maxlength counts UTF-16 units; the limit is 80 characters, emoji included.
+			const chars = [...e.wordTheme.value];
+			if (chars.length > 80) e.wordTheme.value = chars.slice(0, 80).join('');
+		});
 		e.wordTheme.addEventListener('keydown', (ev) => {
 			// Enter writes words instead of submitting (and closing) the dialog.
 			if (ev.key !== 'Enter') return;
