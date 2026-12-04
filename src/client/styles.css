@@ -402,6 +402,9 @@
 	.timer.urgent span {
 		animation: pop 1s ease-in-out infinite;
 	}
+	.timer.critical {
+		animation: wobble 0.5s ease-in-out infinite;
+	}
 
 	/* Word bar */
 	.word-bar {
@@ -414,7 +417,15 @@
 		display: flex;
 		flex-wrap: wrap;
 		justify-content: center;
-		gap: 0.3rem;
+		align-items: flex-end;
+		/* The gap between words is wider than the gap between letters. */
+		gap: 0.5rem 1.25rem;
+	}
+	.hint-word {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 0.5rem 0.3rem;
 	}
 	.hint-slot {
 		display: grid;
@@ -431,7 +442,111 @@
 	.hint-slot.revealed {
 		color: var(--color-accent);
 		border-color: var(--color-accent);
-		animation: pop 0.4s ease-out;
+	}
+	.hint-slot.just-revealed {
+		animation: reveal-slot 0.6s cubic-bezier(0.3, 1.6, 0.5, 1);
+	}
+	/* Your guess, typed into the slots as you go. */
+	.hint-slot.typed {
+		color: #52525b;
+		border-color: #c9c6bf;
+		animation: type-in 0.12s ease-out;
+	}
+	.hint-slot.match {
+		color: var(--color-success);
+		border-color: var(--color-success);
+	}
+	.hint-slot.clash {
+		color: var(--color-danger);
+		border-color: var(--color-danger);
+		animation: shake 0.3s ease-in-out;
+	}
+	.previewing .hint-slot:not(.typed):not(.revealed) {
+		border-color: var(--color-accent);
+	}
+	.hint-overflow {
+		align-self: center;
+		padding: 0.1rem 0.4rem;
+		border-radius: 999px;
+		background: #fde8e8;
+		color: var(--color-danger);
+		font-size: 0.75rem;
+		font-weight: 700;
+		animation: pop 0.25s ease-out;
+	}
+	.word-count {
+		margin-left: 0.5rem;
+		padding: 0.05rem 0.45rem;
+		border-radius: 999px;
+		background: var(--color-accent-soft);
+		color: var(--color-accent-strong);
+		font-weight: 600;
+	}
+	.theme-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+		max-width: 100%;
+		margin-bottom: 0.4rem;
+		padding: 0.15rem 0.6rem;
+		border-radius: 999px;
+		background: var(--color-accent-soft);
+		color: var(--color-accent-strong);
+		font-size: 0.75rem;
+		font-weight: 600;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.theme-line {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+		font-size: 0.875rem;
+		font-weight: 600;
+		color: var(--color-accent-strong);
+	}
+	/* Look-up links for a word you don't know. */
+	.lookup {
+		display: inline-flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 0.25rem 0.75rem;
+		font-size: 0.75rem;
+		color: var(--color-muted);
+	}
+	.lookup a {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.2rem;
+		color: var(--color-muted);
+		text-decoration: underline;
+		text-decoration-color: var(--color-line);
+		text-underline-offset: 3px;
+	}
+	.lookup a:hover {
+		color: var(--color-accent-strong);
+		text-decoration-color: currentColor;
+	}
+	.lookup-compact {
+		gap: 0.5rem;
+		font-size: 0.6875rem;
+	}
+	.choice {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 0.35rem;
+		animation: rise 0.3s ease-out both;
+	}
+	.reveal-word {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+	}
+	.reveal-letter {
+		display: inline-block;
+		animation: drop-in 0.45s cubic-bezier(0.3, 1.5, 0.5, 1) both;
 	}
 	.hint-space {
 		width: 1rem;
@@ -491,6 +606,60 @@
 		border: 1px solid var(--color-line);
 		box-shadow: 0 20px 40px -20px rgb(24 24 27 / 0.3);
 		animation: rise 0.25s ease-out;
+	}
+	/* Heckling as the clock runs down. */
+	.taunt {
+		position: absolute;
+		left: 50%;
+		top: 0.75rem;
+		z-index: 5;
+		max-width: min(30rem, calc(100% - 1.5rem));
+		padding: 0.5rem 0.9rem;
+		border-radius: 0.75rem;
+		background: var(--color-ink);
+		color: white;
+		font-size: 0.875rem;
+		font-weight: 600;
+		text-align: center;
+		box-shadow: 0 12px 30px -12px rgb(24 24 27 / 0.5);
+		pointer-events: none;
+		transform: translateX(-50%);
+		opacity: 0;
+	}
+	.taunt.show {
+		animation: taunt 3.8s ease-in-out forwards;
+	}
+	.taunt-ten,
+	.taunt-five {
+		background: linear-gradient(135deg, var(--color-accent), var(--color-coral));
+	}
+	.taunt-five.show {
+		animation:
+			taunt 3.8s ease-in-out forwards,
+			wobble 0.45s ease-in-out 0.3s 3;
+	}
+	.fx-layer {
+		position: absolute;
+		inset: 0;
+		overflow: hidden;
+		pointer-events: none;
+	}
+	.confetti {
+		position: absolute;
+		left: 50%;
+		top: 40%;
+		width: 0.5rem;
+		height: 0.8rem;
+		border-radius: 2px;
+		background: var(--c);
+		opacity: 0;
+		animation: confetti 1.3s cubic-bezier(0.15, 0.6, 0.35, 1) forwards;
+	}
+	.shake {
+		animation: shake 0.35s ease-in-out;
+	}
+	.wiggle {
+		animation: wiggle 0.5s ease-in-out;
 	}
 	.overlay-kicker {
 		font-size: 0.75rem;
@@ -647,6 +816,27 @@
 	}
 	.player.offline {
 		opacity: 0.5;
+	}
+	.player.scored {
+		animation: scored 0.9s ease-out;
+	}
+	.score-cell {
+		position: relative;
+	}
+	.player.scored .score {
+		display: inline-block;
+		animation: pop 0.5s ease-out;
+	}
+	.score-float {
+		position: absolute;
+		right: 0;
+		bottom: 100%;
+		font-size: 0.75rem;
+		font-weight: 700;
+		color: var(--color-success);
+		white-space: nowrap;
+		pointer-events: none;
+		animation: float-up 1.4s ease-out forwards;
 	}
 	.rank {
 		width: 1.25rem;
@@ -922,6 +1112,97 @@
 		transform: scale(1.12);
 	}
 }
+@keyframes reveal-slot {
+	0% {
+		transform: translateY(-0.6rem) scale(0.6);
+		opacity: 0;
+	}
+	60% {
+		transform: translateY(0) scale(1.3);
+		opacity: 1;
+	}
+}
+@keyframes type-in {
+	from {
+		transform: translateY(-3px);
+		opacity: 0.4;
+	}
+}
+@keyframes drop-in {
+	from {
+		transform: translateY(-0.8em) rotate(-8deg);
+		opacity: 0;
+	}
+}
+@keyframes shake {
+	20%,
+	60% {
+		transform: translateX(-4px);
+	}
+	40%,
+	80% {
+		transform: translateX(4px);
+	}
+}
+@keyframes wiggle {
+	25% {
+		transform: rotate(-2deg);
+	}
+	75% {
+		transform: rotate(2deg);
+	}
+}
+@keyframes wobble {
+	25% {
+		rotate: -6deg;
+	}
+	75% {
+		rotate: 6deg;
+	}
+}
+@keyframes taunt {
+	0% {
+		opacity: 0;
+		transform: translate(-50%, -0.75rem) scale(0.9);
+	}
+	8%,
+	88% {
+		opacity: 1;
+		transform: translate(-50%, 0) scale(1);
+	}
+	100% {
+		opacity: 0;
+		transform: translate(-50%, -0.25rem) scale(0.98);
+	}
+}
+@keyframes confetti {
+	0% {
+		opacity: 1;
+		transform: translate(-50%, -50%) rotate(0);
+	}
+	100% {
+		opacity: 0;
+		transform: translate(calc(-50% + var(--tx)), calc(-50% + var(--ty))) rotate(var(--r));
+	}
+}
+@keyframes scored {
+	0% {
+		background-color: var(--color-success-soft);
+	}
+}
+@keyframes float-up {
+	0% {
+		opacity: 0;
+		transform: translateY(0.5rem);
+	}
+	20% {
+		opacity: 1;
+	}
+	100% {
+		opacity: 0;
+		transform: translateY(-1rem);
+	}
+}
 @keyframes fadeIn {
 	from {
 		opacity: 0;
@@ -941,5 +1222,31 @@
 		animation-duration: 0.01ms !important;
 		animation-iteration-count: 1 !important;
 		transition-duration: 0.01ms !important;
+	}
+	/* The taunt fades out at the end of its animation: show it plainly instead. */
+	.taunt.show {
+		animation-name: none !important;
+		opacity: 1;
+	}
+}
+
+/* Bigger drawing area: the game screen uses more of the width than the home page. Unlayered, so
+   it beats the max-w-6xl utility. The canvas is capped by the viewport height so it fits on a
+   laptop screen without scrolling. */
+body.in-game .page-wrap {
+	max-width: 104rem;
+}
+@media (max-width: 639px) {
+	body.in-game main.page-wrap {
+		padding-inline: 0.5rem;
+	}
+}
+@media (min-width: 1024px) {
+	body.in-game main.page-wrap {
+		padding-top: 1.25rem;
+	}
+	body.in-game .canvas-frame {
+		max-width: max(44rem, calc((100dvh - 21rem) * 1.6));
+		margin-inline: auto;
 	}
 }

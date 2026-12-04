@@ -14,6 +14,10 @@ export const LIMITS = {
 	customWordsMin: 5,
 	customWordsMax: 500,
 	customWordMax: 30,
+	/** The host's theme for a custom word list ("things in a kitchen"). Everyone in the room sees it. */
+	themeMax: 80,
+	/** How many words the AI writes for a theme. */
+	themeWords: 40,
 	chatHistory: 50,
 	canvasWidth: 800,
 	canvasHeight: 500,
@@ -148,6 +152,16 @@ export function cleanCustomWords(raw: unknown): string[] | null {
 		if (words.length >= LIMITS.customWordsMax) break;
 	}
 	return words.length >= LIMITS.customWordsMin ? words : null;
+}
+
+/** The host's theme for a custom word list. Null when empty. */
+export function cleanTheme(raw: unknown): string | null {
+	if (typeof raw !== 'string') return null;
+	// Whitespace first, so a line break becomes a space rather than vanishing with the control characters.
+	// Cut by code points, so an emoji at the limit isn't split in half.
+	// Bound the input first (a guard against huge messages): the cleanup below walks the whole string.
+	const theme = [...raw.replace(/^[\s\p{C}]+/u, '').slice(0, LIMITS.themeMax * 8).replace(/\s+/g, ' ').replace(/[\p{C}]/gu, '').trim()].slice(0, LIMITS.themeMax).join('').trim();
+	return theme.length > 0 ? theme : null;
 }
 
 export type GameMode = 'ffa' | 'teams';

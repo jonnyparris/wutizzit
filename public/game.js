@@ -70,6 +70,57 @@ const TOTAL_MS = { choosing: 15_000, intermission: 5_000 };
 const AGENT_SHAPES_HELP =
 	'Canvas 800x500 (x right, y down). Shapes: {"type":"line","points":[[x,y],...],"color":"black","width":6}, {"type":"polygon","points":[...],"fill":"red"}, {"type":"circle","cx":400,"cy":250,"r":80,"fill":"yellow"}, {"type":"ellipse","cx","cy","rx","ry"}, {"type":"rect","x","y","w","h","fill"}, {"type":"fill","x","y","color"}. Colors: black, white, gray, red, orange, yellow, green, teal, blue, purple, pink, brown or #rrggbb.';
 
+/** Same folding as the server's normalizeGuess: "Pac-Man" and "pacman" type the same letters. */
+const foldLetters = (v) =>
+	String(v)
+		.normalize('NFKD')
+		.replace(/\p{M}/gu, '')
+		.toLowerCase()
+		.replace(/[^\p{L}\p{N}]/gu, '');
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const pick = (list) => list[Math.floor(Math.random() * list.length)];
+
+/** Links that explain a word, for drawers (and everyone after the reveal) who don't know it. */
+function lookupLinks(word, cls = 'lookup') {
+	const q = encodeURIComponent(word);
+	const link = (href, site) => h('a', { href, target: '_blank', rel: 'noopener noreferrer', title: `Look up "${word}" on ${site}`, 'aria-label': `Look up ${word} on ${site}` }, icon('search', 'icon icon-xs'), site);
+	return h('span', { class: cls }, link(`https://en.wikipedia.org/w/index.php?search=${q}`, 'Wikipedia'), link(`https://duckduckgo.com/?q=${q}`, 'DuckDuckGo'));
+}
+
+// Heckling as the clock runs down. Stage: "half" (halfway), "late" (20 s), "ten", "five".
+// "lonely" replaces the guesser lines when everyone else already got it.
+const TAUNTS = {
+	drawer: {
+		half: ['Halfway. Bold of you to leave so much white space.', 'Picasso had years. You have half a minute.', 'Halfway there. Is it a hat? It looks like a hat.'],
+		late: ['Maybe draw the thing? Just a thought.', 'Stick figures are a valid art form. Probably.', 'Bigger. Draw it bigger. Nobody can read your mind.'],
+		ten: ['Ten seconds. Panic scribbling is encouraged.', 'This is fine. Everything is fine.', 'Arrows. When in doubt, draw arrows.'],
+		five: ['Art is pain. Mostly yours.', 'Five seconds. Your masterpiece will be remembered. Briefly.', "Circle it. Circle everything. It won't help."],
+	},
+	guesser: {
+		half: ['Halfway there. Your keyboard misses you.', 'Squint harder. It helps. Probably.', 'Wrong guesses are free. Just saying.'],
+		late: ['Any guess beats no guess. Mathematically.', 'The letter slots are right there. Use them.', 'Have you tried typing "potato"? It might be potato.'],
+		ten: ['Type literally anything.', 'The drawer believes in you. Nobody else does.', 'Ten seconds. Trust your gut. Your gut is hungry.'],
+		five: ['Five seconds. Smash those keys.', 'Now or never. Mostly never.', 'Guess. Guess! GUESS!'],
+	},
+	lonely: {
+		late: ['Everyone else got it. No pressure.', "You're the last one. The room is watching."],
+		ten: ['Ten seconds. The others are getting smug.', 'They all got it. Coincidence? Probably not.'],
+		five: ['Five seconds. Everyone is looking at you.', 'Last chance to save your dignity.'],
+	},
+	guessed: {
+		half: ['You got it. Try not to look too smug.', 'Sit back and enjoy their suffering.'],
+		late: ['Still guessing, the rest of them. Adorable.', 'Resist the urge to spoil it. Resist.'],
+		ten: ['Ten seconds. Watch them sweat.', 'Smugness level: high.'],
+		five: ['Five seconds. Pass the popcorn.', 'This is the good bit.'],
+	},
+	watcher: {
+		half: ['Grab a snack. This could take a while.', 'Halfway. Riveting stuff.'],
+		late: ['Twenty seconds. Nobody panic. Too late, they panicked.', 'Ah yes, modern art.'],
+		ten: ['Ten seconds. Front-row seats to the chaos.', 'The tension. The drama. The scribbles.'],
+		five: ['Five seconds. Do not look away.', 'Will they make it? Probably not.'],
+	},
+};
+
 function hashOf(id) {
 	let hash = 0;
 	for (let i = 0; i < id.length; i++) hash = (Math.imul(hash, 31) + id.charCodeAt(i)) | 0;
@@ -637,7 +688,18 @@ class GameClient {
 			botModal: $('bot-modal'),
 			botModel: $('bot-model'),
 			botNote: $('bot-model-note'),
+			themeChip: $('theme-chip'),
+			themeText: $('theme-text'),
+			wordLookup: $('word-lookup'),
+			taunt: $('taunt'),
+			fx: $('fx-layer'),
+			wordTheme: $('word-theme'),
+			generateBtn: $('generate-words-btn'),
+			generateStatus: $('generate-status'),
 		};
+		this.customTheme = null;
+		this.taunted = new Set();
+		this.prevScores = new Map();
 		this.botModels = null;
 
 		this.sound = new Sound($('mute-btn'));
@@ -687,6 +749,7 @@ class GameClient {
 	}
 
 	showHome(error) {
+		document.body.classList.remove('in-game');
 		show(this.el.game, false);
 		show(this.el.home);
 		show(this.el.homeError, !!error);
@@ -705,6 +768,8 @@ class GameClient {
 		show(this.el.invite, false);
 		show(this.el.homeError, false);
 		show(this.el.game);
+		// Game screen uses the full width: a bigger canvas.
+		document.body.classList.add('in-game');
 	}
 
 	async refreshLobby() {
@@ -819,7 +884,15 @@ class GameClient {
 		this.board.setEnabled(false);
 		this.board.clearLocal();
 		this.hideOverlay();
+		this.hideTaunt();
+		this.taunted.clear();
 		this.playersKey = null;
+		this.hintKey = null;
+		this.hintSlots = null;
+		this.prevScores = new Map();
+		this.customWords = null;
+		this.customTheme = null;
+		this.el.wordsBtn.querySelector('span').textContent = 'Custom words';
 		this.el.roomInput.value = '';
 		this.el.joinBtn.textContent = 'Join';
 		this.el.joinBtn.className = 'btn btn-secondary px-5';
@@ -878,6 +951,8 @@ class GameClient {
 	onMessage(msg) {
 		switch (msg.type) {
 			case 'welcome':
+				// Reconnects can skip a round's "choosing" state, which is when these marks reset.
+				this.taunted.clear();
 				this.el.chat.replaceChildren();
 				this.chatLog = [];
 				for (const m of msg.chat) this.addChat(m, false);
@@ -905,7 +980,13 @@ class GameClient {
 			}
 			case 'notice':
 				this.addChat({ kind: 'notice', text: msg.text, ts: Date.now() }, false);
-				if (msg.text.includes('close')) this.sound.play('close');
+				if (msg.text.includes('close')) {
+					this.sound.play('close');
+					this.nudge(this.el.wordHint, 'wiggle');
+				}
+				break;
+			case 'generated-words':
+				this.onGeneratedWords(msg);
 				break;
 		}
 	}
@@ -921,6 +1002,8 @@ class GameClient {
 
 		if (phaseChanged) {
 			if (next.phase === 'choosing' || (next.phase === 'lobby' && prev?.phase !== 'lobby')) this.board.clearLocal();
+			// Round numbers restart each game, so the "already heckled" marks must too.
+			if (next.phase === 'choosing') this.taunted.clear();
 			if (!initial) {
 				if (next.phase === 'choosing') this.sound.play(isDrawer ? 'your-turn' : 'round-start');
 				if (next.phase === 'intermission') this.sound.play('round-end');
@@ -932,7 +1015,9 @@ class GameClient {
 		this.board.setEnabled(canDraw);
 		show(this.el.tools, next.phase === 'drawing' && isDrawer);
 
+		if (next.phase !== 'drawing' || next.paused) this.hideTaunt();
 		this.renderHeader(next, isDrawer);
+		this.renderTheme(next);
 		this.renderWord(next, isDrawer);
 		this.renderOverlay(next, isDrawer);
 		this.renderPlayers(next);
@@ -959,6 +1044,12 @@ class GameClient {
 		this.el.roundInfo.textContent = s.phase === 'lobby' ? '' : `Round ${s.roundNumber} of ${s.maxRounds}`;
 	}
 
+	renderTheme(s) {
+		const on = !!s.theme && s.phase !== 'lobby';
+		show(this.el.themeChip, on);
+		if (on) this.el.themeText.textContent = s.theme;
+	}
+
 	renderWord(s, isDrawer) {
 		const round = s.round;
 		const showWord = !!round?.word && (isDrawer || round.guessed || s.you.spectator);
@@ -966,26 +1057,75 @@ class GameClient {
 		if (showWord) {
 			this.el.currentWord.textContent = round.word;
 			$('word-label').textContent = s.you.spectator ? 'The word' : 'Your word';
+			if (this.el.wordLookup.dataset.word !== round.word) {
+				this.el.wordLookup.dataset.word = round.word;
+				this.el.wordLookup.replaceChildren(lookupLinks(round.word));
+			}
 		}
 		const showHint = !showWord && s.phase === 'drawing' && !!round?.hint;
 		show(this.el.wordHint, showHint);
-		if (!showHint) return;
+		if (!showHint) {
+			this.hintKey = null;
+			this.hintSlots = null;
+			return;
+		}
+		// Rebuild only when the hint changes, so a reveal animates just the new letter.
+		if (round.hint === this.hintKey) return this.renderGuessPreview();
+		const prev = this.hintKey && [...this.hintKey].length === [...round.hint].length ? [...this.hintKey] : null;
+		this.hintKey = round.hint;
 
-		// One slot per letter; revealed letters fill their slot.
-		this.el.hintText.replaceChildren(
-			...[...round.hint].map((c) => {
-				if (c === ' ') return h('span', { class: 'hint-space' });
-				if (c === '_') return h('span', { class: 'hint-slot' });
-				if (/[\p{L}\p{N}]/u.test(c)) return h('span', { class: 'hint-slot revealed', text: c });
-				return h('span', { class: 'hint-punct', text: c });
-			}),
+		// One slot per letter, grouped per word. A word only wraps when it's wider than the screen.
+		const groups = [];
+		let group = [];
+		this.hintSlots = [];
+		[...round.hint].forEach((c, i) => {
+			if (c === ' ') {
+				if (group.length) groups.push(group);
+				group = [];
+				return;
+			}
+			let node;
+			if (c === '_') node = h('span', { class: 'hint-slot' });
+			else if (/[\p{L}\p{N}]/u.test(c)) node = h('span', { class: `hint-slot revealed ${prev?.[i] === '_' ? 'just-revealed' : ''}`, text: c });
+			else node = h('span', { class: 'hint-punct', text: c });
+			if (c === '_' || /[\p{L}\p{N}]/u.test(c)) this.hintSlots.push({ node, revealed: c === '_' ? null : foldLetters(c) });
+			group.push(node);
+		});
+		if (group.length) groups.push(group);
+		this.hintOverflow = h('span', { class: 'hint-overflow hidden' });
+		this.el.hintText.replaceChildren(...groups.map((g) => h('span', { class: 'hint-word' }, g)), this.hintOverflow);
+
+		// Word count up front: "9 letters, 2 words (4, 5)".
+		const lengths = groups.map((g) => g.filter((n) => n.classList.contains('hint-slot')).length).filter((n) => n > 0);
+		const letters = lengths.reduce((a, b) => a + b, 0);
+		this.el.letterCount.replaceChildren(
+			h('span', { text: `${letters} letter${letters === 1 ? '' : 's'}` }),
+			lengths.length > 1 ? h('span', { class: 'word-count', text: `${lengths.length} words (${lengths.join(', ')})` }) : null,
+			// The slots are aria-hidden; screen readers get this instead.
+			h('span', { class: 'sr-only', text: `. Hint: ${round.hint.replace(/_/g, ' blank ')}` }),
 		);
-		const letters = [...round.hint].filter((c) => /[\p{L}\p{N}_]/u.test(c)).length;
-		const words = round.hint.split(/\s+/).filter(Boolean).length;
-		const label = `${letters} letters${words > 1 ? `, ${words} words` : ''}`;
-		this.el.letterCount.textContent = label;
-		// The slots are aria-hidden; screen readers get this instead.
-		this.el.letterCount.append(h('span', { class: 'sr-only', text: `. Hint: ${round.hint.replace(/_/g, ' blank ')}` }));
+		this.renderGuessPreview();
+	}
+
+	/** Shows what you're typing in the letter slots, so you can see which letters are still missing. */
+	renderGuessPreview() {
+		const slots = this.hintSlots;
+		if (!slots) return;
+		const s = this.state;
+		const guessing = s?.phase === 'drawing' && !s.paused && !s.round?.guessed && !s.you.spectator && s.round?.drawerId !== s.you.id;
+		const typed = guessing ? [...foldLetters(this.el.chatInput.value)] : [];
+		slots.forEach(({ node, revealed }, i) => {
+			const t = typed[i];
+			node.textContent = revealed ?? t ?? '';
+			node.classList.toggle('typed', !revealed && !!t);
+			node.classList.toggle('match', !!revealed && !!t && revealed === t);
+			node.classList.toggle('clash', !!revealed && !!t && revealed !== t);
+		});
+		const extra = typed.length - slots.length;
+		show(this.hintOverflow, extra > 0);
+		if (extra > 0) this.hintOverflow.textContent = `+${extra}`;
+		this.el.wordHint.classList.toggle('previewing', typed.length > 0);
+		this.el.wordHint.classList.toggle('too-short', typed.length > 0 && typed.length < slots.length);
 	}
 
 	card(...children) {
@@ -1011,6 +1151,7 @@ class GameClient {
 				this.card(
 					h('p', { class: 'overlay-kicker', text: enough ? 'Lobby' : 'Waiting for players' }),
 					h('p', { class: 'text-lg font-bold', text: title }),
+					s.theme ? h('p', { class: 'theme-line' }, icon('tag', 'icon icon-xs'), h('span', { text: `Theme: ${s.theme}` })) : null,
 					watching ? h('p', { class: 'text-sm text-muted', text: "You're watching: you'll see the word, but you won't draw or guess." }) : null,
 					h(
 						'div',
@@ -1026,7 +1167,17 @@ class GameClient {
 				this.card(
 					h('p', { class: 'overlay-kicker', text: 'Your turn' }),
 					h('p', { class: 'text-lg font-bold', text: 'Choose a word to draw' }),
-					h('div', { class: 'flex flex-wrap gap-2 justify-center' }, round.choices.map((word, i) => h('button', { class: 'choice-btn', text: word, onclick: () => this.conn.send({ type: 'choose', index: i }) }))),
+					s.theme ? h('p', { class: 'theme-line' }, icon('tag', 'icon icon-xs'), h('span', { text: `Theme: ${s.theme}` })) : null,
+					h(
+						'div',
+						{ class: 'flex flex-wrap gap-3 justify-center' },
+						round.choices.map((word, i) => {
+							const choice = h('div', { class: 'choice' }, h('button', { class: 'choice-btn', text: word, onclick: () => this.conn.send({ type: 'choose', index: i }) }), lookupLinks(word, 'lookup lookup-compact'));
+							choice.style.animationDelay = `${i * 60}ms`;
+							return choice;
+						}),
+					),
+					h('p', { class: 'text-xs text-muted', text: "Don't know a word? Look it up before you pick." }),
 					h('p', { class: 'text-xs text-muted', 'data-countdown': '' }),
 				),
 			);
@@ -1034,7 +1185,7 @@ class GameClient {
 		if (s.phase === 'choosing') {
 			const drawer = s.players.find((p) => p.id === round?.drawerId);
 			return this.showOverlay(
-				this.card(drawer ? avatar(drawer, 'avatar avatar-lg') : null, h('p', { class: 'text-lg font-bold', text: `${drawer?.username ?? 'Someone'} is picking a word` }), h('p', { class: 'text-sm text-muted', text: 'Get ready to guess.' })),
+				this.card(drawer ? avatar(drawer, 'avatar avatar-lg') : null, h('p', { class: 'text-lg font-bold', text: `${drawer?.username ?? 'Someone'} is picking a word` }), h('p', { class: 'text-sm text-muted', text: s.theme ? `Theme: ${s.theme}. Get ready to guess.` : 'Get ready to guess.' })),
 			);
 		}
 		if (s.phase === 'intermission' && !s.lastRound) {
@@ -1048,12 +1199,24 @@ class GameClient {
 			return this.showOverlay(
 				this.card(
 					h('p', { class: 'overlay-kicker', text: 'The word was' }),
-					h('p', { class: 'text-3xl font-extrabold tracking-tight', text: lr.word }),
+					this.revealWord(lr.word),
+					lookupLinks(lr.word),
 					rows.length ? h('ul', { class: 'score-list' }, rows) : h('p', { class: 'text-sm text-muted', text: 'Nobody got it this time.' }),
 				),
 			);
 		}
 		this.hideOverlay();
+	}
+
+	/** The answer, dropping in letter by letter. */
+	revealWord(word) {
+		const node = h('p', { class: 'reveal-word text-3xl font-extrabold tracking-tight', 'aria-label': word });
+		[...word].forEach((c, i) => {
+			const letter = h('span', { class: 'reveal-letter', 'aria-hidden': 'true', text: c === ' ' ? '\u00a0' : c });
+			letter.style.animationDelay = `${i * 45}ms`;
+			node.append(letter);
+		});
+		return node;
 	}
 
 	showOverlay(...children) {
@@ -1087,6 +1250,9 @@ class GameClient {
 		if (key === this.playersKey) return;
 		this.playersKey = key;
 		const top = sorted[0]?.score ?? 0;
+		// Scores from the last render, so a player who just scored gets a "+N" float.
+		const before = this.prevScores;
+		this.prevScores = new Map(sorted.map((p) => [p.id, p.score]));
 		this.el.players.replaceChildren(
 			...sorted.map((p, i) => {
 				const isMe = p.id === s.you.id;
@@ -1099,13 +1265,14 @@ class GameClient {
 				if (p.kind === 'agent') tags.push(h('span', { class: 'tag tag-bot', title: 'An AI agent playing over MCP' }, icon('bot', 'icon icon-xs'), 'Agent'));
 				if (p.thinking) tags.push(h('span', { class: 'tag tag-thinking', text: 'Thinking…' }));
 				if (!p.connected) tags.push(h('span', { class: 'tag', text: 'Reconnecting' }));
+				const gained = p.score - (before.get(p.id) ?? p.score);
 				return h(
 					'li',
-					{ class: `player ${isMe ? 'me' : ''} ${p.isDrawer ? 'drawing' : ''} ${p.connected ? '' : 'offline'} ${p.team ? `team-${p.team}` : ''}`, title: p.team ? (p.team === 'A' ? 'Team Violet' : 'Team Coral') : null },
+					{ class: `player ${isMe ? 'me' : ''} ${p.isDrawer ? 'drawing' : ''} ${p.connected ? '' : 'offline'} ${p.team ? `team-${p.team}` : ''} ${gained > 0 ? 'scored' : ''}`, title: p.team ? (p.team === 'A' ? 'Team Violet' : 'Team Coral') : null },
 					h('span', { class: `rank ${top > 0 && p.score === top ? 'leader' : ''}` }, String(i + 1), top > 0 && p.score === top ? h('span', { class: 'sr-only', text: ', in the lead' }) : null),
 					avatar(p),
 					h('div', { class: 'min-w-0 flex-1' }, h('div', { class: 'truncate text-sm font-semibold', title: p.username, text: p.username }), tags.length ? h('div', { class: 'mt-0.5 flex flex-wrap gap-1' }, tags) : null),
-					h('span', { class: 'text-sm font-bold tabular-nums', text: p.score }),
+					h('span', { class: 'score-cell' }, h('span', { class: 'score text-sm font-bold tabular-nums', text: p.score }), gained > 0 ? h('span', { class: 'score-float', 'aria-hidden': 'true', text: `+${gained}` }) : null),
 					s.you.isOwner && !isMe ? h('button', { class: 'kick-btn', title: `Remove ${p.username}`, 'aria-label': `Remove ${p.username}`, onclick: () => this.kick(p) }, icon('x')) : null,
 				);
 			}),
@@ -1179,8 +1346,17 @@ class GameClient {
 		while (box.childElementCount > 120) box.firstElementChild.remove();
 		if (atBottom || !live) box.scrollTop = box.scrollHeight;
 
-		if (live && m.kind === 'correct') this.sound.play(m.playerId === s?.you.id ? 'correct' : 'other-correct');
-		if (live && m.kind === 'chat' && m.playerId === s?.you.id && s?.phase === 'drawing' && !s.you.spectator && !s.round?.guessed && s.round?.drawerId !== s.you.id) this.sound.play('wrong');
+		if (live && m.kind === 'correct') {
+			const mine = m.playerId === s?.you.id;
+			this.sound.play(mine ? 'correct' : 'other-correct');
+			// Confetti for your own guess, and a smaller burst for the drawer whose drawing worked.
+			if (mine) this.burst(40);
+			else if (s?.round?.drawerId === s?.you.id) this.burst(14);
+		}
+		if (live && m.kind === 'chat' && m.playerId === s?.you.id && s?.phase === 'drawing' && !s.you.spectator && !s.round?.guessed && s.round?.drawerId !== s.you.id) {
+			this.sound.play('wrong');
+			this.nudge(this.el.chatInput, 'shake');
+		}
 	}
 
 	// --- Agent tools (WebMCP) ---------------------------------------------
@@ -1206,6 +1382,7 @@ class GameClient {
 			phase: s.phase,
 			paused: s.paused,
 			round: s.roundNumber ? `${s.roundNumber}/${s.maxRounds}` : null,
+			theme: s.theme ?? null,
 			timeLeftSeconds: s.remaining == null ? null : Math.round(s.remaining / 1000),
 			you: { name: s.players.find((p) => p.id === s.you.id)?.username, isHost: s.you.isOwner, watching: !!s.you.spectator },
 			role,
@@ -1345,7 +1522,10 @@ class GameClient {
 	sendChat() {
 		const text = this.el.chatInput.value.trim();
 		if (!text) return;
-		if (this.conn.send({ type: 'chat', text })) this.el.chatInput.value = '';
+		if (this.conn.send({ type: 'chat', text })) {
+			this.el.chatInput.value = '';
+			this.renderGuessPreview();
+		}
 	}
 
 	startGame() {
@@ -1360,6 +1540,7 @@ class GameClient {
 				botSkill: this.el.botSkill.value,
 			},
 			words: this.customWords,
+			theme: this.customWords ? this.customTheme : null,
 		});
 	}
 
@@ -1426,6 +1607,8 @@ class GameClient {
 
 	openWords() {
 		this.el.wordsText.value = this.customWords ? this.customWords.join('\n') : '';
+		this.el.wordTheme.value = this.customTheme ?? '';
+		if (!this.generating) this.el.generateStatus.textContent = '';
 		this.updateWordCount();
 		this.el.wordsModal.returnValue = '';
 		this.el.wordsModal.showModal();
@@ -1456,8 +1639,68 @@ class GameClient {
 			this.addChat({ kind: 'notice', text: 'Custom lists need at least 5 words. Still using the previous list.', ts: Date.now() }, false);
 			return;
 		}
+		const theme = [...this.el.wordTheme.value.replace(/\s+/g, ' ').trim()].slice(0, 80).join('').trim() || null;
+		if (theme && !words.length) this.addChat({ kind: 'notice', text: 'A theme needs a custom word list. Add words, or let the AI write them.', ts: Date.now() }, false);
 		this.customWords = words.length ? words : null;
+		this.customTheme = this.customWords ? theme : null;
 		this.el.wordsBtn.querySelector('span').textContent = this.customWords ? `Custom words (${words.length})` : 'Custom words';
+		// Everyone in the lobby sees the theme straight away.
+		if ((this.state?.theme ?? null) !== this.customTheme) this.conn.send({ type: 'theme', theme: this.customTheme });
+	}
+
+	generateWords() {
+		const theme = this.el.wordTheme.value.trim();
+		const status = this.el.generateStatus;
+		if (!theme) {
+			status.textContent = 'Type a theme first, like "things in a kitchen".';
+			this.el.wordTheme.focus();
+			return;
+		}
+		if (this.generating) return;
+		if (!this.conn.send({ type: 'generate-words', theme })) {
+			status.textContent = 'Not connected. Try again in a moment.';
+			return;
+		}
+		status.textContent = `Writing words for "${theme}"…`;
+		this.setGenerating(true);
+	}
+
+	setGenerating(on) {
+		this.generating = on;
+		const btn = this.el.generateBtn;
+		btn.disabled = on;
+		btn.classList.toggle('is-busy', on);
+		btn.querySelector('span').textContent = on ? 'Writing…' : 'Write words';
+		clearTimeout(this.generateTimer);
+		if (on) {
+			this.generateTimer = setTimeout(() => {
+				if (!this.generating) return;
+				this.setGenerating(false);
+				this.el.generateStatus.textContent = 'That took too long. Try again, or type your own words.';
+			}, 45_000);
+		}
+	}
+
+	/** The server's answer to "Write words": a list, or an error. */
+	onGeneratedWords(msg) {
+		this.setGenerating(false);
+		if (typeof msg.error === 'string') {
+			this.el.generateStatus.textContent = msg.error;
+			if (!this.el.wordsModal.open) this.addChat({ kind: 'notice', text: msg.error, ts: Date.now() }, false);
+			return;
+		}
+		if (!Array.isArray(msg.words)) return;
+		// The game moved on (or someone else is host now): the list is no use.
+		if (this.state?.phase !== 'lobby' || !this.state.you.isOwner) return;
+		if (!this.el.wordsModal.open) {
+			// Closed while waiting: reopen it with the list.
+			this.el.wordsModal.returnValue = '';
+			this.el.wordsModal.showModal();
+		}
+		if (!this.el.wordTheme.value.trim()) this.el.wordTheme.value = msg.theme;
+		this.el.wordsText.value = msg.words.join('\n');
+		this.updateWordCount();
+		this.el.generateStatus.textContent = `Wrote ${msg.words.length} words. Edit them if you like, then save.`;
 	}
 
 	showWinner(results) {
@@ -1515,10 +1758,82 @@ class GameClient {
 		ring.style.strokeDashoffset = String(C * (1 - Math.min(1, remaining / Math.max(1, total))));
 		const urgent = s.phase === 'drawing' && !s.paused && secs <= 10 && secs > 0;
 		this.el.timer.classList.toggle('urgent', urgent);
+		this.el.timer.classList.toggle('critical', urgent && secs <= 5);
+		if (this.lastTick !== secs) this.maybeTaunt(s, secs);
 		if (urgent && this.lastTick !== secs) this.sound.play('tick');
 		this.lastTick = secs;
 		const cd = this.el.overlay.querySelector('[data-countdown]');
 		if (cd) cd.textContent = `${secs}s left. We'll pick one for you if time runs out.`;
+	}
+
+	// --- Effects -----------------------------------------------------------
+
+	/** Replays a one-shot CSS animation class on `node`. */
+	nudge(node, cls) {
+		if (!node) return;
+		node.classList.remove(cls);
+		void node.offsetWidth;
+		node.classList.add(cls);
+		node.addEventListener('animationend', () => node.classList.remove(cls), { once: true });
+	}
+
+	/** A confetti burst over the canvas. */
+	burst(count) {
+		if (reducedMotion()) return;
+		const colors = ['#6d4dff', '#ff6b6b', '#facc15', '#22c55e', '#3b82f6', '#ec4899'];
+		const layer = this.el.fx;
+		for (let i = 0; i < count; i++) {
+			const bit = h('span', { class: 'confetti' });
+			const angle = Math.random() * Math.PI * 2;
+			const dist = 120 + Math.random() * 260;
+			bit.style.setProperty('--tx', `${Math.cos(angle) * dist}px`);
+			bit.style.setProperty('--ty', `${Math.sin(angle) * dist * 0.6 + 80}px`);
+			bit.style.setProperty('--r', `${Math.random() * 720 - 360}deg`);
+			bit.style.setProperty('--c', pick(colors));
+			bit.style.animationDelay = `${Math.random() * 120}ms`;
+			layer.append(bit);
+			setTimeout(() => bit.remove(), 1600);
+		}
+	}
+
+	/** Heckles everyone as the clock runs down: halfway (long rounds), 20, 10 and 5 seconds left. */
+	maybeTaunt(s, secs) {
+		if (s.phase !== 'drawing' || s.paused || !s.round) return;
+		const dur = s.settings.roundDuration;
+		const stages = [[20, 'late'], [10, 'ten'], [5, 'five']];
+		if (dur >= 60) stages.unshift([Math.round(dur / 2), 'half']);
+		const hit = stages.find(([at]) => at === secs && at < dur);
+		if (!hit) return;
+		const key = `${s.roomId}:${s.roundNumber}:${hit[0]}`;
+		if (this.taunted.has(key)) return;
+		this.taunted.add(key);
+		const me = s.you.id;
+		let role = 'guesser';
+		if (s.you.spectator) role = 'watcher';
+		else if (s.round.drawerId === me) role = 'drawer';
+		else if (s.round.guessed) role = 'guessed';
+		else {
+			const others = seated(s).filter((p) => p.id !== me && !p.isDrawer);
+			if (others.length && others.every((p) => p.guessed)) role = 'lonely';
+		}
+		const pool = TAUNTS[role][hit[1]] ?? TAUNTS.guesser[hit[1]];
+		this.showTaunt(pick(pool.filter((t) => t !== this.lastTaunt).length ? pool.filter((t) => t !== this.lastTaunt) : pool), hit[1]);
+	}
+
+	showTaunt(text, stage) {
+		const t = this.el.taunt;
+		this.lastTaunt = text;
+		t.textContent = text;
+		t.className = `taunt taunt-${stage}`;
+		void t.offsetWidth;
+		t.classList.add('show');
+		clearTimeout(this.tauntTimer);
+		this.tauntTimer = setTimeout(() => this.hideTaunt(), 3800);
+	}
+
+	hideTaunt() {
+		clearTimeout(this.tauntTimer);
+		this.el.taunt.className = 'taunt hidden';
 	}
 
 	setTool(fill) {
@@ -1564,6 +1879,19 @@ class GameClient {
 		e.chatForm.addEventListener('submit', (ev) => {
 			ev.preventDefault();
 			this.sendChat();
+		});
+		e.chatInput.addEventListener('input', () => this.renderGuessPreview());
+		e.generateBtn.addEventListener('click', () => this.generateWords());
+		e.wordTheme.addEventListener('input', () => {
+			// maxlength counts UTF-16 units; the limit is 80 characters, emoji included.
+			const chars = [...e.wordTheme.value];
+			if (chars.length > 80) e.wordTheme.value = chars.slice(0, 80).join('');
+		});
+		e.wordTheme.addEventListener('keydown', (ev) => {
+			// Enter writes words instead of submitting (and closing) the dialog.
+			if (ev.key !== 'Enter') return;
+			ev.preventDefault();
+			this.generateWords();
 		});
 		e.startBtn.addEventListener('click', () => this.startGame());
 		e.pauseBtn.addEventListener('click', () => this.conn.send({ type: 'pause' }));

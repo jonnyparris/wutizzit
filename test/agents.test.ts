@@ -1,7 +1,7 @@
 import { env, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { exports } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { createBrain, distractorsFor, extractJson, guessPrompt, responseText, responseTokens } from '../src/bots/brain';
+import { createBrain, distractorsFor, extractJson, guessPrompt, responseText, responseTokens, wordsPrompt } from '../src/bots/brain';
 import { fitsMask, maskWord } from '../src/game/logic';
 import { encodePng, rasterize, visibleOps } from '../src/game/raster';
 import { cleanShapes, fromCompact, seededRandom, shapesToOps, wobble } from '../src/game/shapes';
@@ -80,7 +80,7 @@ interface FakeAnswers {
 
 /** A fake brain with call counters, so tests never touch real models. */
 function installFakeBrain(roomId: string, answer: FakeAnswers) {
-	const calls = { guess: 0, plan: 0, revise: 0, judge: 0, pick: 0, easiest: 0, guessInputs: [] as any[] };
+	const calls = { guess: 0, plan: 0, revise: 0, judge: 0, pick: 0, easiest: 0, guessInputs: [] as any[], words: [] as string[] };
 	// Each kind of attempt has its own fill colour, so tests can tell which one was shown.
 	const draft = cleanShapes([['circle', 400, 250, 100, 'black', 'yellow'], ['rect', 100, 100, 50, 50, 'red', null]]);
 	const careful = cleanShapes([['rect', 60, 60, 600, 300, 'black', 'green']]);
@@ -89,7 +89,7 @@ function installFakeBrain(roomId: string, answer: FakeAnswers) {
 		obj.brain = {
 			async guess(_model: unknown, input: any) {
 				calls.guess++;
-				calls.guessInputs.push({ hint: input.hint, letters: input.letters });
+				calls.guessInputs.push({ hint: input.hint, letters: input.letters, theme: input.theme });
 				return { guesses: answer.word ? ['nope', answer.word] : ['nope'], tokens: answer.tokens ?? 1 };
 			},
 			async plan(model: { thinking?: boolean }) {
@@ -113,6 +113,11 @@ function installFakeBrain(roomId: string, answer: FakeAnswers) {
 			async easiest(words: string[]) {
 				calls.easiest++;
 				return words.length - 1;
+			},
+			async words(theme: string) {
+				calls.words.push(theme);
+				if (theme === 'slow') await sleep(200);
+				return theme === 'nothing' ? null : ['fork', 'spoon', 'kettle', 'toaster', 'fridge'];
 			},
 		};
 	}).then(() => calls);
@@ -225,6 +230,17 @@ describe('brain parsing', () => {
 		expect(blind).toMatch(/Already guessed \(wrong\): cat/);
 	});
 
+	it('puts the theme in the guess prompt and parses a themed word list', async () => {
+		expect(guessPrompt({ hint: '_ _ _', letters: 3, tried: [], theme: 'kitchen' })).toMatch(/fit the theme: "kitchen"/);
+		expect(guessPrompt({ hint: '_ _ _', letters: 3, tried: [] })).not.toMatch(/theme/);
+		// The theme is quoted, so a theme can't pose as the prompt's own instructions.
+		expect(wordsPrompt('a"b')).toContain('"a\\"b"');
+		const fakeEnv = (out: unknown) => ({ AI: { run: async () => out } as unknown as Ai });
+		const list = await createBrain(fakeEnv({ response: '```json\n{"words":["Fork","fork","spoon","kettle","toaster","fridge"]}\n```' })).words('kitchen');
+		expect(list).toEqual(['Fork', 'spoon', 'kettle', 'toaster', 'fridge']);
+		expect(await createBrain(fakeEnv({ response: '{"words":["fork","spoon"]}' })).words('kitchen')).toBeNull();
+	});
+
 	it('returns the reply tokens from a real guess call, estimated when usage is missing', async () => {
 		const model = { id: 'm', label: 'M', short: 'M', provider: 'workers-ai', paid: false, thinking: false, prompt: 'plain' } as const;
 		const fakeEnv = (out: unknown) => ({ AI: { run: async () => out } as unknown as Ai });
@@ -250,6 +266,91 @@ describe('brain parsing', () => {
 		expect(fitsMask('house', maskWord('horse', [1]))).toBe(true);
 		expect(fitsMask('mouse', maskWord('horse', [1]))).toBe(true);
 		expect(fitsMask('mouse', maskWord('horse', [0]))).toBe(false);
+	});
+});
+
+describe('themed word lists', () => {
+	it('writes words for the host only, and tells the host when it fails', async () => {
+		const { roomId, client } = await humanRoom();
+		const calls = await installFakeBrain(roomId, {});
+		const joined = await post(`/rooms/${roomId}/join`, { username: 'Bob' });
+		const bob = await Client.connect(roomId, joined.body.token);
+		await bob.next((m) => m.type === 'welcome');
+		const failed = (c: Client, re: RegExp) => c.next((m) => m.type === 'generated-words' && re.test(m.error ?? ''));
+
+		bob.send({ type: 'generate-words', theme: 'kitchen' });
+		await failed(bob, /Only the host/);
+		client.send({ type: 'generate-words', theme: '   ' });
+		await failed(client, /Type a theme/);
+
+		client.send({ type: 'generate-words', theme: '  things in a\nkitchen ' });
+		const reply = await client.next((m) => m.type === 'generated-words' && m.words);
+		expect(reply).toEqual({ type: 'generated-words', theme: 'things in a kitchen', words: ['fork', 'spoon', 'kettle', 'toaster', 'fridge'] });
+		expect(calls.words).toEqual(['things in a kitchen']);
+		await sleep(50);
+		expect(bob.messages.some((m) => m.type === 'generated-words' && m.words)).toBe(false);
+		await inRoom(roomId, (obj) => {
+			expect(obj.state.aiSpend).toMatchObject({ free: 1, wordLists: 1 });
+		});
+
+		client.send({ type: 'generate-words', theme: 'nothing' });
+		await failed(client, /Couldn't think of words/);
+	});
+
+	it('writes one list at a time, caps lists per day, and only in the lobby', async () => {
+		const { roomId, client } = await humanRoom();
+		const calls = await installFakeBrain(roomId, {});
+		client.send({ type: 'generate-words', theme: 'slow' });
+		client.send({ type: 'generate-words', theme: 'slow' });
+		await client.next((m) => m.type === 'generated-words' && /Still writing/.test(m.error ?? ''));
+		await client.next((m) => m.type === 'generated-words' && m.words);
+		expect(calls.words).toHaveLength(1);
+
+		await inRoom(roomId, (obj) => {
+			obj.state.aiSpend.wordLists = 20;
+		});
+		client.send({ type: 'generate-words', theme: 'kitchen' });
+		await client.next((m) => m.type === 'generated-words' && /20 word lists today/.test(m.error ?? ''));
+		expect(calls.words).toHaveLength(1);
+
+		// The game starts while the AI is still writing: the list is dropped, and the host is told.
+		await inRoom(roomId, (obj) => {
+			obj.state.aiSpend.wordLists = 0;
+			obj.buckets.clear();
+		});
+		client.send({ type: 'generate-words', theme: 'slow' });
+		for (let i = 0; i < 100 && calls.words.length < 2; i++) await sleep(5);
+		await inRoom(roomId, (obj) => {
+			obj.state.phase = 'drawing';
+		});
+		await client.next((m) => m.type === 'generated-words' && /game started/.test(m.error ?? ''));
+		expect(client.messages.filter((m) => m.type === 'generated-words' && m.words)).toHaveLength(1);
+		expect(calls.words).toHaveLength(2);
+
+		await inRoom(roomId, (obj) => {
+			obj.buckets.clear(); // A fourth request in a row would hit the rate limit instead.
+		});
+		client.send({ type: 'generate-words', theme: 'kitchen' });
+		await client.next((m) => m.type === 'generated-words' && /in the lobby/.test(m.error ?? ''));
+		expect(calls.words).toHaveLength(2);
+	});
+
+	it('tells bots the theme when they guess', async () => {
+		const { roomId, client } = await humanRoom();
+		const calls = await installFakeBrain(roomId, {});
+		client.send({ type: 'add-bot' });
+		await client.state((x) => x.players.length === 2);
+		client.send({ type: 'start', settings: { maxRounds: 2, roundDuration: 60 }, words: ['fork', 'spoon', 'kettle', 'toaster', 'fridge'], theme: 'kitchen' });
+		const s = await client.state((x) => x.phase === 'choosing');
+		expect(s.theme).toBe('kitchen');
+		client.send({ type: 'choose', index: 0 });
+		await client.state((x) => x.phase === 'drawing');
+		for (let i = 0; i < 4; i++) client.send({ type: 'draw', op: { k: 'line', s: i + 1, c: '#000000', w: 4, p: [10, 10, 200, 200] } });
+		await sleep(50);
+		await stepBots(roomId);
+		await stepBots(roomId);
+		expect(calls.guessInputs.length).toBeGreaterThan(0);
+		expect(calls.guessInputs[0].theme).toBe('kitchen');
 	});
 });
 
@@ -528,7 +629,7 @@ describe('bots', () => {
 		await client.next((m) => m.type === 'chat' && m.msg.text === 'nope', 3000);
 		// No hint and no ideas yet: nothing for Clef to rank, so the vision model guesses blind.
 		expect(calls.pick).toBe(0);
-		expect(calls.guessInputs[0]).toEqual({ hint: null, letters: null });
+		expect(calls.guessInputs[0]).toEqual({ hint: null, letters: null, theme: null });
 	});
 
 	it('leaves with the last human', async () => {
@@ -770,6 +871,25 @@ describe('MCP agents', () => {
 		expect(after.lastRound.word).toBe(word);
 		expect(after.lastRound).toMatchObject({ drawer: 'Claude', drawerPoints: 50 });
 		}, 15_000);
+
+	it('keeps the lobby theme when start_game leaves it out, and cuts a long one', async () => {
+		const words = ['fork', 'spoon', 'kettle', 'toaster', 'fridge'];
+		for (const [theme, expected] of [
+			[undefined, 'Lobby theme'],
+			['k'.repeat(100), 'k'.repeat(80)],
+		] as const) {
+			const { session } = await toolJson('create_room', { name: 'Themer' });
+			const roomId = session.split('.')[0];
+			const joined = await post(`/rooms/${roomId}/join`, { username: 'Alice' });
+			const alice = await Client.connect(roomId, joined.body.token);
+			await alice.next((m) => m.type === 'welcome');
+			await inRoom(roomId, (obj) => {
+				obj.state.theme = 'Lobby theme';
+			});
+			const started = await toolJson('start_game', { session, rounds: 2, custom_words: words, ...(theme ? { theme } : {}) });
+			expect(started.state.theme).toBe(expected);
+		}
+	});
 
 	it('keeps private notices when waiting without a version', async () => {
 		const { session } = await toolJson('create_room', { name: 'Noticer' });
