@@ -885,6 +885,7 @@ class GameClient {
 		this.board.clearLocal();
 		this.hideOverlay();
 		this.hideTaunt();
+		this.taunted.clear();
 		this.playersKey = null;
 		this.hintKey = null;
 		this.hintSlots = null;
@@ -950,6 +951,8 @@ class GameClient {
 	onMessage(msg) {
 		switch (msg.type) {
 			case 'welcome':
+				// Reconnects can skip a round's "choosing" state, which is when these marks reset.
+				this.taunted.clear();
 				this.el.chat.replaceChildren();
 				this.chatLog = [];
 				for (const m of msg.chat) this.addChat(m, false);
@@ -1071,7 +1074,7 @@ class GameClient {
 		const prev = this.hintKey && [...this.hintKey].length === [...round.hint].length ? [...this.hintKey] : null;
 		this.hintKey = round.hint;
 
-		// One slot per letter, grouped per word so a word never wraps across lines.
+		// One slot per letter, grouped per word. A word only wraps when it's wider than the screen.
 		const groups = [];
 		let group = [];
 		this.hintSlots = [];

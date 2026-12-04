@@ -313,14 +313,26 @@ describe('themed word lists', () => {
 		await client.next((m) => m.type === 'generated-words' && /20 word lists today/.test(m.error ?? ''));
 		expect(calls.words).toHaveLength(1);
 
+		// The game starts while the AI is still writing: the list is dropped, and the host is told.
 		await inRoom(roomId, (obj) => {
 			obj.state.aiSpend.wordLists = 0;
+			obj.buckets.clear();
+		});
+		client.send({ type: 'generate-words', theme: 'slow' });
+		await sleep(50);
+		await inRoom(roomId, (obj) => {
 			obj.state.phase = 'drawing';
+		});
+		await client.next((m) => m.type === 'generated-words' && /moved on/.test(m.error ?? ''));
+		expect(client.messages.filter((m) => m.type === 'generated-words' && m.words)).toHaveLength(1);
+		expect(calls.words).toHaveLength(2);
+
+		await inRoom(roomId, (obj) => {
 			obj.buckets.clear(); // A fourth request in a row would hit the rate limit instead.
 		});
 		client.send({ type: 'generate-words', theme: 'kitchen' });
 		await client.next((m) => m.type === 'generated-words' && /in the lobby/.test(m.error ?? ''));
-		expect(calls.words).toHaveLength(1);
+		expect(calls.words).toHaveLength(2);
 	});
 
 	it('tells bots the theme when they guess', async () => {
@@ -859,6 +871,25 @@ describe('MCP agents', () => {
 		expect(after.lastRound.word).toBe(word);
 		expect(after.lastRound).toMatchObject({ drawer: 'Claude', drawerPoints: 50 });
 		}, 15_000);
+
+	it('keeps the lobby theme when start_game leaves it out, and cuts a long one', async () => {
+		const words = ['fork', 'spoon', 'kettle', 'toaster', 'fridge'];
+		for (const [theme, expected] of [
+			[undefined, 'Lobby theme'],
+			['k'.repeat(100), 'k'.repeat(80)],
+		] as const) {
+			const { session } = await toolJson('create_room', { name: 'Themer' });
+			const roomId = session.split('.')[0];
+			const joined = await post(`/rooms/${roomId}/join`, { username: 'Alice' });
+			const alice = await Client.connect(roomId, joined.body.token);
+			await alice.next((m) => m.type === 'welcome');
+			await inRoom(roomId, (obj) => {
+				obj.state.theme = 'Lobby theme';
+			});
+			const started = await toolJson('start_game', { session, rounds: 2, custom_words: words, ...(theme ? { theme } : {}) });
+			expect(started.state.theme).toBe(expected);
+		}
+	});
 
 	it('keeps private notices when waiting without a version', async () => {
 		const { session } = await toolJson('create_room', { name: 'Noticer' });
