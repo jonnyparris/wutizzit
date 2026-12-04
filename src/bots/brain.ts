@@ -5,7 +5,7 @@
 // Every model goes through the Workers AI binding. Third-party models (OpenAI, Anthropic, Google)
 // route through AI Gateway with Unified Billing, so no provider keys are needed.
 
-import { estimateTokens } from '../game/logic';
+import { cleanCustomWords, estimateTokens, LIMITS } from '../game/logic';
 import { cleanShapes, COMPACT_SHAPES_HELP, type Shape } from '../game/shapes';
 import { WORDS } from '../utils/words';
 
@@ -86,6 +86,8 @@ export interface Brain {
 	pick(png: string, options: string[]): Promise<{ choice: string | null; p: number }>;
 	/** Clef: index of the word that's easiest to draw recognisably. */
 	easiest(words: string[]): Promise<number>;
+	/** A custom word list for the host's theme ("things in a kitchen"). Null when the reply had too few words. */
+	words(theme: string): Promise<string[] | null>;
 }
 
 export interface GuessInput {
@@ -96,6 +98,8 @@ export interface GuessInput {
 	letters: number | null;
 	/** Guesses already made this round (by anyone), so the bot tries something new. */
 	tried: string[];
+	/** The host's theme for the custom word list, if there is one. */
+	theme?: string | null;
 }
 
 export interface GuessResult {
@@ -266,14 +270,24 @@ Reply with the complete improved drawing as {"shapes":[[...],[...]]}.`;
 const GUESSER = 'You are playing a drawing-and-guessing game (like Pictionary). Look at the drawing and guess the word. Reply with JSON only.';
 
 /** The guessing prompt. Without a hint (rooms that hide it from bots) the bot gets the drawing only. */
-export function guessPrompt({ hint, letters, tried }: Pick<GuessInput, 'hint' | 'letters' | 'tried'>): string {
+export function guessPrompt({ hint, letters, tried, theme }: Pick<GuessInput, 'hint' | 'letters' | 'tried' | 'theme'>): string {
 	const pattern =
 		hint !== null && letters !== null
 			? `The answer has ${letters} letters. Pattern: ${hint} (underscores are hidden letters, spaces separate words).`
 			: 'You are not told how long the answer is.';
 	return `${pattern}
-${tried.length ? `Already guessed (wrong): ${tried.slice(-20).join(', ')}.` : ''}
+${theme ? `The words in this game fit the theme: ${JSON.stringify(theme)}.\n` : ''}${tried.length ? `Already guessed (wrong): ${tried.slice(-20).join(', ')}.` : ''}
 Reply as {"guesses":["best","second","third"]}: up to 3 single nouns${hint !== null ? ' that fit the pattern' : ''}, most likely first.`;
+}
+
+const WORDSMITH = 'You write word lists for a Pictionary-style drawing game. Reply with JSON only, no prose.';
+
+/** Asks for words to draw that fit the host's theme. The theme is player text: it only shapes the list. */
+export function wordsPrompt(theme: string, n = LIMITS.themeWords): string {
+	return `The host picked this theme for the game: ${JSON.stringify(theme)}.
+List ${n} different things that fit the theme and that someone could draw so others can guess them.
+Prefer concrete, drawable nouns of 1 to 3 words. Mix easy and harder ones. No letters-only answers, no duplicates, each at most ${LIMITS.customWordMax} characters.
+Reply as {"words":["...","..."]}.`;
 }
 
 export function createBrain(env: BrainEnv): Brain {
@@ -340,6 +354,11 @@ export function createBrain(env: BrainEnv): Brain {
 			if (!probs.length) throw new Error('clef returned no probabilities');
 			const [top, p] = probs[0];
 			return top === NONE_OF_THESE ? { choice: null, p } : { choice: top, p };
+		},
+
+		async words(theme) {
+			const out = extractJson(await run(BOT_MODELS[0], WORDSMITH, wordsPrompt(theme), undefined, 800));
+			return cleanCustomWords(Array.isArray(out) ? out : (out as { words?: unknown })?.words);
 		},
 
 		async easiest(words) {

@@ -471,6 +471,34 @@ describe('privacy and canvas', () => {
 		expect(after.round.hint.replace(/_/g, '')).toHaveLength(1);
 	});
 
+	it('shows the host theme to everyone, and drops it with the built-in list', async () => {
+		const { players } = await setupRoom(['Alice', 'Bob']);
+		const [alice, bob] = players;
+		bob.client.send({ type: 'theme', theme: 'sneaky' });
+		await bob.client.next((m) => m.type === 'notice' && /Only the host/.test(m.text));
+
+		alice.client.send({ type: 'theme', theme: '  Things\u0007 in space  ' });
+		expect((await bob.client.state((s) => s.theme !== null)).theme).toBe('Things in space');
+		await bob.client.next((m) => m.type === 'chat' && m.msg.text === 'Theme: Things in space');
+
+		// No theme in the start message: the lobby's theme stays with the custom list.
+		const words = ['rocket', 'planet', 'comet', 'astronaut', 'moon'];
+		alice.client.send({ type: 'start', settings: { maxRounds: 2 }, words });
+		const started = await bob.client.state((s) => s.phase === 'choosing');
+		expect(started.theme).toBe('Things in space');
+		await bob.client.next((m) => m.type === 'chat' && /Game started\. Theme: Things in space/.test(m.msg.text));
+		alice.client.send({ type: 'theme', theme: 'changed' });
+		await alice.client.next((m) => m.type === 'notice' && /in the lobby/.test(m.text));
+	});
+
+	it('clears the theme when the game uses the built-in words', async () => {
+		const { players } = await setupRoom(['Alice', 'Bob']);
+		players[0].client.send({ type: 'theme', theme: 'kitchen' });
+		await players[1].client.state((s) => s.theme === 'kitchen');
+		players[0].client.send({ type: 'start', settings: { maxRounds: 2 }, theme: 'kitchen' });
+		expect((await players[1].client.state((s) => s.phase === 'choosing')).theme).toBeNull();
+	});
+
 	it('survives eviction: room state is rebuilt from storage', async () => {
 		const { roomId, players } = await setupRoom(['Alice', 'Bob']);
 		await startDrawing(players);

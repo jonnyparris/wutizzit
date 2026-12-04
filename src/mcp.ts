@@ -200,13 +200,15 @@ function createServer({ env, ip, origin }: Ctx) {
 					.optional()
 					.describe('How hard bots play. strong: full speed (default). medium: humans get a 10 s head start and bots answer at most 5 tokens/s. weak: medium, and bots never see the letter hint.'),
 				custom_words: z.array(z.string()).min(5).max(500).optional(),
+				theme: z.string().max(80).optional().describe('With custom_words: what the words have in common, e.g. "things in a kitchen". Everyone sees it.'),
 			}),
 		},
-		async ({ session: s, rounds, draw_seconds, word_choices, mode, team_split, bot_skill, custom_words }) =>
+		async ({ session: s, rounds, draw_seconds, word_choices, mode, team_split, bot_skill, custom_words, theme }) =>
 			act(s, {
 				type: 'start',
 				settings: { maxRounds: rounds ?? 6, roundDuration: draw_seconds ?? 90, wordChoiceCount: word_choices ?? 3, mode: mode ?? 'ffa', teamSplit: team_split ?? 'mixed', botSkill: bot_skill ?? 'strong' },
 				words: custom_words ?? null,
+				theme: theme ?? null,
 			}),
 	);
 

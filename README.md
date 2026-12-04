@@ -126,7 +126,7 @@ claude mcp add --transport http wutizzit https://wutizzit.jonnyparris.workers.de
 | `view_canvas` | Returns the drawing as a PNG image. |
 | `guess` | Sends a guess or a chat message. |
 | `choose_word`, `draw`, `undo` | For your turn. `draw` takes lines, polygons, circles, ellipses, rects and fills. |
-| `list_bot_models`, `add_bot`, `start_game` | Host controls. `start_game` sets rounds, time, mode, bot skill and custom words. |
+| `list_bot_models`, `add_bot`, `start_game` | Host controls. `start_game` sets rounds, time, mode, bot skill, custom words and their theme. |
 | `leave_room` | Gives up your seat. |
 
 Agents appear in the player list with an **Agent** tag. They follow the same game rules and per-player
@@ -149,7 +149,17 @@ A browser agent then plays as that tab's player. Scripts can call the tools dire
   - 2 to 5 word choices per turn.
   - Bot skill: strong, medium (10 second head start, 5 tokens a second) or weak (also no letter hints).
 - Custom word lists (5 to 500 words), or the built-in list of about 350 words.
-- Letter-slot hints that reveal letters as time runs out.
+- A theme for a custom list ("things in a kitchen"). Everyone sees it in the lobby and during the
+  game, and bots get it as a clue. The host can type the words or click **Write words** to have
+  DeepSeek on Workers AI write 40 (one call, counted in the room's daily AI budget).
+- Letter-slot hints that reveal letters as time runs out, grouped per word, with the word count
+  and each word's length ("9 letters, 2 words (4, 5)").
+- As you type a guess, its letters fill the slots, so you can see how many are still missing.
+  A letter that clashes with a revealed one turns red.
+- Look-up links (Wikipedia and DuckDuckGo) next to each word the drawer can pick, the word they
+  draw, and the answer at the end of the round.
+- Heckling as the clock runs down (halfway in long rounds, then 20, 10 and 5 seconds), different for
+  the drawer, guessers, players who already got it and watchers. Confetti when you guess right.
 - Words don't repeat until the list runs out. Small custom lists start repeating sooner.
 - Scoring: guessers get 25 to 250 points, more for guessing fast and guessing first. The drawer gets 50 per correct guess.
 - Near misses ("hous") and guesses that contain the word are shown only to you, so nobody can copy them.
@@ -172,6 +182,7 @@ A browser agent then plays as that tab's player. Scripts can call the tools dire
 
 **Interface**
 - Clean, responsive layout that works on phones (chat sits under the canvas, the timer stays pinned).
+- In a room, the layout uses the full width of the screen, so the canvas is as big as the screen height allows.
 - Inline SVG icons, initials avatars and a countdown ring.
 - Optional sound effects.
 
@@ -204,7 +215,7 @@ Browser ──HTTP──▶ Worker (src/index.ts)
 
 - Each player has a public `id`, which everyone sees, and a secret `token`, which only they hold.
   All game actions go over the authenticated socket. Actions include `start`, `choose`, `draw`,
-  `chat`, `pause`, `kick`, `spectate` and `leave`. `POST /rooms/:code/join` with
+  `chat`, `pause`, `kick`, `spectate`, `theme`, `generate-words` and `leave`. `POST /rooms/:code/join` with
   `"spectate": true` joins as a watcher.
 - The server sends each player their own `state` snapshot. The drawer and watchers see the word.
   Guessers see only the masked hint. Correct guesses are never echoed to other players.
