@@ -49,14 +49,29 @@ const session = {
 			return null;
 		}
 	},
+	/**
+	 * The seat this browser last took, shared across tabs. Opening an invite link in a new tab
+	 * (the host checking their own link, say) moves that seat over instead of adding a second player.
+	 */
+	lastSeat(roomId) {
+		try {
+			const seat = JSON.parse(store.get('wutizzit:seat') ?? 'null');
+			return seat?.roomId === roomId && typeof seat.token === 'string' ? seat.token : null;
+		} catch {
+			return null;
+		}
+	},
 	set(roomId, token) {
 		try {
 			sessionStorage.setItem(this.key(roomId), token);
 		} catch {}
+		store.set('wutizzit:seat', JSON.stringify({ roomId, token }));
 	},
 	clear(roomId) {
+		const token = this.get(roomId);
 		try {
 			sessionStorage.removeItem(this.key(roomId));
+			if (token && this.lastSeat(roomId) === token) localStorage.removeItem('wutizzit:seat');
 		} catch {}
 	},
 };
@@ -275,6 +290,7 @@ class DrawingBoard {
 	setEnabled(enabled) {
 		this.enabled = enabled;
 		this.canvas.classList.toggle('disabled-canvas', !enabled);
+		this.canvas.parentElement?.classList.toggle('can-draw', enabled);
 		if (!enabled) this.endStroke();
 	}
 
@@ -634,6 +650,9 @@ class GameClient {
 			joinBtn: $('join-room-btn'),
 			watchBtn: $('watch-room-btn'),
 			invite: $('invite-banner'),
+			createDivider: $('create-divider'),
+			nameModal: $('name-modal'),
+			nameInput: $('rename-input'),
 			homeError: $('home-error'),
 			gamesList: $('active-games-list'),
 			games: $('games-container'),
@@ -732,20 +751,36 @@ class GameClient {
 			if (this.roomId === roomId) return;
 			if (this.roomId) this.leave(false);
 			this.el.roomInput.value = roomId;
-			// Returning to a room in this tab (refresh): rejoin straight away.
-			if (session.get(roomId)) return this.join(roomId);
-			this.showHome();
-			this.el.invite.textContent = `You've been invited to room ${roomId}. Pick a name and join.`;
-			show(this.el.invite);
-			this.el.joinBtn.textContent = 'Join room';
-			this.el.joinBtn.className = 'btn btn-primary px-5';
-			show(this.el.watchBtn);
-			this.el.username.focus();
-			this.el.username.select();
-			return;
+			// A refresh rejoins with the saved session. An invite link goes straight in with the saved
+			// (or a random) name; people change it in the lobby.
+			const invite = !session.get(roomId);
+			// Don't flash the home screen (and its Create button) while joining.
+			if (invite) show(this.el.home, false);
+			return this.join(roomId, { invite });
 		}
 		if (this.roomId) this.leave(false);
+		this.setInviteMode(null);
 		this.showHome();
+	}
+
+	/**
+	 * The home screen for an invite we couldn't use straight away (room full, name problem): join
+	 * or watch that room. Creating a room is hidden so its big button doesn't look like the way in.
+	 */
+	setInviteMode(roomId, error) {
+		const on = !!roomId;
+		show(this.el.createBtn, !on);
+		show(this.el.createDivider, !on);
+		this.el.joinBtn.textContent = on ? 'Join room' : 'Join';
+		this.el.joinBtn.className = on ? 'btn btn-primary px-5' : 'btn btn-secondary px-5';
+		show(this.el.invite, on);
+		if (!on) return;
+		this.el.roomInput.value = roomId;
+		this.el.invite.textContent = `You've been invited to room ${roomId}.`;
+		this.showHome(error);
+		show(this.el.watchBtn);
+		this.el.username.focus();
+		this.el.username.select();
 	}
 
 	showHome(error) {
@@ -830,25 +865,31 @@ class GameClient {
 		}
 	}
 
-	/** `spectate`: watch without a seat. Ignored when rejoining with a saved session. */
-	async join(roomId, { spectate = false } = {}) {
+	/**
+	 * `spectate`: watch without a seat. Ignored when rejoining with a saved session.
+	 * `invite`: opened from an invite link. A taken name gets a number ("Sam 2") instead of an error;
+	 * on any other failure, show the invite screen so they can still join or watch by hand.
+	 */
+	async join(roomId, { spectate = false, invite = false } = {}) {
 		roomId = String(roomId || '').trim().toUpperCase();
 		if (!isRoomCode(roomId)) return this.showHome('Room codes are 6 letters or numbers.');
 		const username = this.validName();
-		if (!username) return;
+		if (!username) return invite ? this.setInviteMode(roomId) : undefined;
 		this.busy(true);
 		try {
 			const res = await fetch(`/rooms/${roomId}/join`, {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ username, token: session.get(roomId), spectate }),
+				body: JSON.stringify({ username, token: session.get(roomId) ?? (invite ? session.lastSeat(roomId) : null), spectate, numberIfTaken: invite }),
 			});
 			const data = await res.json();
 			if (!res.ok) {
 				if (res.status === 404) session.clear(roomId);
 				throw new Error(data.error || 'Could not join the room.');
 			}
-			store.set('wutizzit:name', username);
+			// Keep the name they chose, not the numbered one this room needed.
+			if (!invite || data.username === username) store.set('wutizzit:name', username);
+			this.setInviteMode(null);
 			session.set(roomId, data.token);
 			this.roomId = roomId;
 			this.playerId = data.playerId;
@@ -861,7 +902,8 @@ class GameClient {
 			this.showGame();
 			this.conn.open(`/rooms/${roomId}/ws`, data.token);
 		} catch (err) {
-			this.showHome(err.message);
+			if (invite) this.setInviteMode(roomId, err.message);
+			else this.showHome(err.message);
 		} finally {
 			this.busy(false);
 		}
@@ -893,9 +935,10 @@ class GameClient {
 		this.customWords = null;
 		this.customTheme = null;
 		this.el.wordsBtn.querySelector('span').textContent = 'Custom words';
+		this.pendingName = null;
+		if (this.el.nameModal.open) this.el.nameModal.close();
 		this.el.roomInput.value = '';
-		this.el.joinBtn.textContent = 'Join';
-		this.el.joinBtn.className = 'btn btn-secondary px-5';
+		this.setInviteMode(null);
 		show(this.el.watchBtn, false);
 	}
 
@@ -1010,6 +1053,12 @@ class GameClient {
 			}
 		}
 		if (prev && next.players.length > prev.players.length && !initial) this.sound.play('join');
+		// A rename went through: remember the new name for next time.
+		if (this.pendingName && next.players.find((p) => p.id === me)?.username === this.pendingName) {
+			store.set('wutizzit:name', this.pendingName);
+			this.el.username.value = this.pendingName;
+			this.pendingName = null;
+		}
 
 		const canDraw = next.phase === 'drawing' && isDrawer && !next.paused;
 		this.board.setEnabled(canDraw);
@@ -1098,11 +1147,14 @@ class GameClient {
 		// Word count up front: "9 letters, 2 words (4, 5)".
 		const lengths = groups.map((g) => g.filter((n) => n.classList.contains('hint-slot')).length).filter((n) => n > 0);
 		const letters = lengths.reduce((a, b) => a + b, 0);
+		// replaceChildren would print a null as the text "null": drop it.
 		this.el.letterCount.replaceChildren(
-			h('span', { text: `${letters} letter${letters === 1 ? '' : 's'}` }),
-			lengths.length > 1 ? h('span', { class: 'word-count', text: `${lengths.length} words (${lengths.join(', ')})` }) : null,
-			// The slots are aria-hidden; screen readers get this instead.
-			h('span', { class: 'sr-only', text: `. Hint: ${round.hint.replace(/_/g, ' blank ')}` }),
+			...[
+				h('span', { text: `${letters} letter${letters === 1 ? '' : 's'}` }),
+				lengths.length > 1 ? h('span', { class: 'word-count', text: `${lengths.length} words (${lengths.join(', ')})` }) : null,
+				// The slots are aria-hidden; screen readers get this instead.
+				h('span', { class: 'sr-only', text: `. Hint: ${round.hint.replace(/_/g, ' blank ')}` }),
+			].filter(Boolean),
 		);
 		this.renderGuessPreview();
 	}
@@ -1140,6 +1192,7 @@ class GameClient {
 		if (s.phase === 'lobby') {
 			const enough = seated(s).filter((p) => p.connected).length >= 2;
 			const watching = s.you.spectator;
+			const myName = s.players.find((p) => p.id === s.you.id)?.username ?? '';
 			const title = enough
 				? s.you.isOwner
 					? 'Start the game when everyone is in'
@@ -1153,6 +1206,13 @@ class GameClient {
 					h('p', { class: 'text-lg font-bold', text: title }),
 					s.theme ? h('p', { class: 'theme-line' }, icon('tag', 'icon icon-xs'), h('span', { text: `Theme: ${s.theme}` })) : null,
 					watching ? h('p', { class: 'text-sm text-muted', text: "You're watching: you'll see the word, but you won't draw or guess." }) : null,
+					h(
+						'p',
+						{ class: 'you-are text-sm text-muted' },
+						h('span', { text: "You're" }),
+						h('b', { text: myName }),
+						h('button', { class: 'btn btn-ghost btn-sm', 'data-rename': '', onclick: () => this.openRename() }, icon('pencil', 'icon icon-xs'), h('span', { text: 'Change name' })),
+					),
 					h(
 						'div',
 						{ class: 'flex flex-wrap gap-2 justify-center' },
@@ -1577,6 +1637,24 @@ class GameClient {
 		this.el.botModal.showModal();
 	}
 
+	openRename() {
+		const s = this.state;
+		if (!s || s.phase !== 'lobby') return;
+		this.el.nameInput.value = s.players.find((p) => p.id === s.you.id)?.username ?? '';
+		this.el.nameModal.returnValue = '';
+		this.el.nameModal.showModal();
+		this.el.nameInput.select();
+	}
+
+	onRenameClosed() {
+		if (this.el.nameModal.returnValue !== 'save') return;
+		const name = this.el.nameInput.value.replace(/\s+/g, ' ').trim();
+		const current = this.state?.players.find((p) => p.id === this.state.you.id)?.username;
+		if (!name || name === current) return;
+		this.pendingName = name;
+		this.conn.send({ type: 'rename', username: name });
+	}
+
 	onBotModalClosed() {
 		if (this.el.botModal.returnValue !== 'add') return;
 		store.set('wutizzit:bot-model', this.el.botModel.value);
@@ -1902,6 +1980,11 @@ class GameClient {
 		e.wordsModal.addEventListener('close', () => this.onWordsClosed());
 		e.addBotBtn.addEventListener('click', () => this.openAddBot());
 		e.botModal.addEventListener('close', () => this.onBotModalClosed());
+		e.nameModal.addEventListener('close', () => this.onRenameClosed());
+		$('rename-shuffle-btn').addEventListener('click', () => {
+			e.nameInput.value = randomName();
+			e.nameInput.focus();
+		});
 
 		// Drawing tools
 		e.swatches.replaceChildren(

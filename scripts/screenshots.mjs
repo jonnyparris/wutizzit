@@ -39,9 +39,10 @@ try {
 	await alice.selectOption('#word-choices-setting', '5');
 	await alice.selectOption('#duration-setting', '180');
 	const bob = await page(desktop);
+	// Invite links go straight into the room with the saved name.
+	await bob.addInitScript(() => localStorage.setItem('wutizzit:name', 'SneakyGandalf'));
 	await bob.goto(alice.url());
-	await bob.fill('#username-input', 'SneakyGandalf');
-	await bob.click('#join-room-btn');
+	await bob.waitForSelector('#game-screen:not(.hidden)');
 	await alice.waitForFunction(() => window.wutizzit.state?.players.length === 2);
 	await alice.waitForTimeout(400);
 	await shot(alice, 'lobby.png');
@@ -102,9 +103,10 @@ try {
 
 	// A phone player joins mid-round and sees the drawing replayed.
 	const cara = await page(phone);
+	// Invite links go straight into the room with the saved name.
+	await cara.addInitScript(() => localStorage.setItem('wutizzit:name', 'Cara'));
 	await cara.goto(alice.url());
-	await cara.fill('#username-input', 'Cara');
-	await cara.click('#join-room-btn');
+	await cara.waitForSelector('#game-screen:not(.hidden)');
 	await cara.waitForFunction(() => window.wutizzit.state?.phase === 'drawing');
 
 	await say(bob, 'a barn?');

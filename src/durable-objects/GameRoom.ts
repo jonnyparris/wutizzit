@@ -213,7 +213,7 @@ interface Attachment {
 }
 
 export type JoinResult =
-	| { ok: true; playerId: string; token: string; roomId: string }
+	| { ok: true; playerId: string; token: string; roomId: string; username: string }
 	| { ok: false; status: number; error: string };
 
 export interface RoomSummary {
@@ -348,24 +348,26 @@ export class GameRoomObject extends DurableObject<Env> {
 	/**
 	 * `asAgent` is set by the MCP endpoint: the player acts over RPC instead of a WebSocket.
 	 * `spectate` joins to watch, without a seat. Ignored for agents and when rejoining with a token.
+	 * `numberIfTaken` (invite links) adds a number to a taken name instead of refusing it.
 	 */
-	async join(input: { username: unknown; token?: unknown; ipHash: string; asAgent?: boolean; spectate?: boolean }): Promise<JoinResult> {
+	async join(input: { username: unknown; token?: unknown; ipHash: string; asAgent?: boolean; spectate?: boolean; numberIfTaken?: boolean }): Promise<JoinResult> {
 		const s = this.state;
 		if (!s) return { ok: false, status: 404, error: 'Room not found. It may have expired.' };
 
-		const username = cleanUsername(input.username);
+		let username = cleanUsername(input.username);
 		if (!username) return { ok: false, status: 400, error: 'Please pick a username.' };
 
-		const nameTaken = (exceptId?: string) =>
-			s.order.some((id) => id !== exceptId && normalizeGuess(s.players[id].username) === normalizeGuess(username));
+		const nameTaken = (name: string, exceptId?: string) =>
+			s.order.some((id) => id !== exceptId && normalizeGuess(s.players[id].username) === normalizeGuess(name));
 
 		// Rejoin with an existing session token (page refresh, network blip, shared link reopened).
 		if (typeof input.token === 'string') {
 			const existing = s.order.map((id) => s.players[id]).find((p) => p.token === input.token);
 			if (existing) {
-				if (existing.username !== username && !nameTaken(existing.id)) existing.username = username;
+				// Names only change in the lobby: mid-round, a name could carry the secret word.
+				if (s.phase === 'lobby' && existing.username !== username && !nameTaken(username, existing.id)) existing.username = username;
 				await this.commit();
-				return { ok: true, playerId: existing.id, token: existing.token, roomId: s.roomId };
+				return { ok: true, playerId: existing.id, token: existing.token, roomId: s.roomId, username: existing.username };
 			}
 		}
 
@@ -378,7 +380,12 @@ export class GameRoomObject extends DurableObject<Env> {
 		const spectate = input.spectate === true && !agent;
 		if (spectate && this.spectatorIds().length >= LIMITS.maxSpectators) return { ok: false, status: 409, error: 'Too many people are watching this room.' };
 		if (!spectate && this.playerIds().length >= LIMITS.maxPlayers) return { ok: false, status: 409, error: 'Room is full. You can still watch.' };
-		if (nameTaken()) return { ok: false, status: 409, error: 'That username is taken in this room.' };
+		if (nameTaken(username)) {
+			if (input.numberIfTaken !== true) return { ok: false, status: 409, error: 'That username is taken in this room.' };
+			// Room for a space and three digits. There are fewer people than numbers, so one is free.
+			const base = username.slice(0, LIMITS.usernameMax - 4).trim();
+			for (let n = 2; nameTaken(username); n++) username = `${base} ${n}`;
+		}
 
 		const player: PlayerRec = {
 			id: generateId(),
@@ -403,7 +410,7 @@ export class GameRoomObject extends DurableObject<Env> {
 		this.reportStats();
 		await this.commit();
 		this.broadcastState();
-		return { ok: true, playerId: player.id, token: player.token, roomId: s.roomId };
+		return { ok: true, playerId: player.id, token: player.token, roomId: s.roomId, username };
 	}
 
 	// -------------------------------------------------------------------------
@@ -644,6 +651,9 @@ export class GameRoomObject extends DurableObject<Env> {
 			case 'spectate':
 				// Each switch is a chat line, a broadcast and a write: don't let one socket flip it in a loop.
 				if (this.allow(`t:${playerId}`, 3, 0.2)) return this.onSpectate(playerId, msg.on);
+				return this.notify(playerId, 'Slow down a little.');
+			case 'rename':
+				if (this.allow(`n:${playerId}`, 3, 0.1)) return this.onRename(playerId, msg.username);
 				return this.notify(playerId, 'Slow down a little.');
 			case 'leave':
 				await this.removePlayer(playerId, 'left');
@@ -1042,6 +1052,28 @@ export class GameRoomObject extends DurableObject<Env> {
 		this.system(`${username} joined (${model.label})`);
 		this.broadcastState();
 		this.reportStats();
+		await this.commit();
+	}
+
+	/**
+	 * A human changes their name. Lobby only: mid-round, someone who knows the word could put it in their
+	 * name, and names are shown to everyone.
+	 */
+	private async onRename(playerId: string, raw: unknown) {
+		const s = this.state!;
+		const p = s.players[playerId];
+		if (!p || (p.kind ?? 'human') !== 'human') return;
+		const username = cleanUsername(raw);
+		if (!username) return this.notify(playerId, 'Please pick a name.');
+		if (username === p.username) return;
+		if (s.phase !== 'lobby') return this.notify(playerId, 'You can change your name in the lobby.');
+		if (s.order.some((id) => id !== playerId && normalizeGuess(s.players[id].username) === normalizeGuess(username))) {
+			return this.notify(playerId, 'That name is taken in this room.');
+		}
+		const before = p.username;
+		p.username = username;
+		if (p.seen) this.system(`${before} is now ${username}`);
+		this.broadcastState();
 		await this.commit();
 	}
 

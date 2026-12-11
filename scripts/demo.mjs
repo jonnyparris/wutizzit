@@ -64,9 +64,10 @@ try {
 		await alice.click('#save-words-btn');
 		await alice.selectOption('#word-choices-setting', '5');
 		await alice.selectOption('#duration-setting', '90');
+		// Invite links go straight into the room with the saved name.
+		await cara.addInitScript(() => localStorage.setItem('wutizzit:name', 'Cara'));
 		await cara.goto(alice.url());
-		await cara.fill('#username-input', 'Cara');
-		await cara.click('#join-room-btn');
+		await cara.waitForSelector('#game-screen:not(.hidden)');
 		await alice.waitForFunction(() => window.wutizzit.state?.players.length === 2);
 		const recs = [await record(alice), await record(cara)];
 		await pause(800);

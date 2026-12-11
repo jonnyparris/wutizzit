@@ -85,7 +85,7 @@
 							</div>
 						</div>
 						<button type="button" id="create-room-btn" class="btn btn-primary w-full h-12 text-base">Create a room</button>
-						<div class="divider"><span>or join with a code</span></div>
+						<div id="create-divider" class="divider"><span>or join with a code</span></div>
 						<div class="flex gap-2">
 							<label for="room-input" class="sr-only">Room code</label>
 							<input type="text" id="room-input" placeholder="ABC123" class="input flex-1 min-w-0 font-mono uppercase tracking-[0.3em]" maxlength="6" pattern="[A-Za-z0-9]{6}" autocapitalize="characters" spellcheck="false" />
@@ -249,6 +249,22 @@
 			<span>Wutizzit, a drawing and guessing game.</span>
 			<span>Runs on Cloudflare Workers and Durable Objects.</span>
 		</footer>
+
+		<!-- Change name (lobby) -->
+		<dialog id="name-modal" class="modal">
+			<form method="dialog" class="p-6">
+				<h3 class="text-lg font-bold">Change your name</h3>
+				<label for="rename-input" class="field-label mt-4">Your name</label>
+				<div class="flex gap-2">
+					<input type="text" id="rename-input" class="input flex-1 min-w-0" maxlength="20" required autocapitalize="words" spellcheck="false" autocomplete="off" />
+					<button type="button" id="rename-shuffle-btn" class="btn btn-secondary px-3" title="Random name" aria-label="Pick a random name"><svg class="icon"><use href="#i-shuffle" /></svg></button>
+				</div>
+				<div class="mt-5 flex justify-end gap-2">
+					<button value="cancel" formnovalidate class="btn btn-ghost">Cancel</button>
+					<button value="save" class="btn btn-primary">Save</button>
+				</div>
+			</form>
+		</dialog>
 
 		<!-- Add an AI bot -->
 		<dialog id="bot-modal" class="modal">

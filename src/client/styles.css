@@ -560,12 +560,26 @@
 	}
 
 	/* Canvas */
+	/* A real border, not an inset shadow: the canvas paints over inset shadows, which left a white
+	   canvas with no visible edge on the off-white page. Accent edge while it's your turn to draw. */
 	.canvas-frame {
 		position: relative;
+		border: 2px solid #cfccc4;
 		border-radius: 0.75rem;
 		overflow: hidden;
 		background: white;
-		box-shadow: inset 0 0 0 1px var(--color-line);
+		box-shadow:
+			0 1px 2px rgb(24 24 27 / 0.06),
+			0 10px 28px -14px rgb(24 24 27 / 0.18);
+		transition:
+			border-color 0.2s,
+			box-shadow 0.2s;
+	}
+	.canvas-frame.can-draw {
+		border-color: var(--color-accent);
+		box-shadow:
+			0 0 0 4px var(--color-accent-soft),
+			0 10px 28px -14px rgb(24 24 27 / 0.18);
 	}
 	.drawing-canvas {
 		display: block;
@@ -593,6 +607,16 @@
 		background: rgb(247 246 243 / 0.72);
 		backdrop-filter: blur(6px);
 		animation: fadeIn 0.2s ease-out;
+	}
+	.you-are {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: center;
+		gap: 0.25rem;
+	}
+	.you-are b {
+		color: var(--color-ink);
 	}
 	.overlay-card {
 		display: flex;

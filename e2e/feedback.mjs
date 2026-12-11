@@ -31,9 +31,10 @@ try {
 	await a.click('#create-room-btn');
 	await a.waitForURL(/\/room\/[A-Z0-9]{6}$/);
 	const b = await player('Bob');
+	// Invite links go straight into the room with the saved name.
+	await b.addInitScript(() => localStorage.setItem('wutizzit:name', 'Bob'));
 	await b.goto(a.url());
-	await b.fill('#username-input', 'Bob');
-	await b.click('#join-room-btn');
+	await b.waitForSelector('#game-screen:not(.hidden)');
 	await a.waitForFunction(() => document.querySelectorAll('#players-list li').length === 2);
 
 	// Theme + custom words.
@@ -102,8 +103,6 @@ try {
 	// Phone layout still fits.
 	const phone = await player('Phone', { width: 390, height: 844 });
 	await phone.goto(a.url());
-	await phone.fill('#username-input', 'Cara');
-	await phone.click('#watch-room-btn');
 	await phone.waitForSelector('#game-screen:not(.hidden)');
 	const overflow = await phone.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
 	assert(!overflow, 'no horizontal scroll on a phone');

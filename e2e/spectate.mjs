@@ -31,17 +31,18 @@ try {
 	const roomUrl = a.url();
 
 	const b = await person('Bob');
+	// Invite links go straight into the room with the saved name.
+	await b.addInitScript(() => localStorage.setItem('wutizzit:name', 'Bob'));
 	await b.goto(roomUrl);
-	await b.fill('#username-input', 'Bob');
-	await b.click('#join-room-btn');
+	await b.waitForSelector('#game-screen:not(.hidden)');
 	await b.waitForSelector('#game-screen:not(.hidden)');
 
-	// The invite screen offers Watch next to Join.
+	// The invite link seats Cara; she switches to watching from the lobby.
 	const c = await person('Cara');
+	await c.addInitScript(() => localStorage.setItem('wutizzit:name', 'Cara'));
 	await c.goto(roomUrl);
-	await c.fill('#username-input', 'Cara');
-	await c.click('#watch-room-btn');
 	await c.waitForSelector('#game-screen:not(.hidden)');
+	await c.click('[data-spectate]:has-text("Just watch")');
 	await a.waitForFunction(() => document.querySelector('#player-count')?.textContent?.includes('1 watching'));
 	assert((await a.textContent('#player-count')).startsWith('2/'), 'watchers do not take seats');
 	// The lobby button renders from the watcher's own state, which arrives after the game screen shows.

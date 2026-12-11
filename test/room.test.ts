@@ -130,6 +130,23 @@ describe('rooms API', () => {
 		expect(dup.status).toBe(409);
 	});
 
+	it('numbers a taken name for invite links instead of refusing it', async () => {
+		const { roomId } = await setupRoom(['Alice']);
+		const second = await post(`/rooms/${roomId}/join`, { username: 'alice', numberIfTaken: true });
+		expect(second.status).toBe(200);
+		expect(second.body.username).toBe('alice 2');
+		const third = await post(`/rooms/${roomId}/join`, { username: 'Alice', numberIfTaken: true });
+		expect(third.body.username).toBe('Alice 3');
+		// Long names are cut to make room for the number.
+		const long = 'Bartholomew Jenkins';
+		await post(`/rooms/${roomId}/join`, { username: long });
+		const fourth = await post(`/rooms/${roomId}/join`, { username: long, numberIfTaken: true });
+		expect(fourth.body.username).toBe('Bartholomew Jenk 2');
+		expect(fourth.body.username.length).toBeLessThanOrEqual(LIMITS.usernameMax);
+		const plain = await post(`/rooms/${roomId}/join`, { username: 'Alice' });
+		expect(plain.body.username).toBeUndefined();
+	});
+
 	it('caps a room at LIMITS.maxPlayers and still lets members rejoin', async () => {
 		const created = await post('/rooms');
 		const roomId: string = created.body.roomId;
@@ -167,6 +184,40 @@ describe('rooms API', () => {
 		const c = await Client.connect(roomId, 'bogus');
 		await new Promise((r) => setTimeout(r, 50));
 		expect(c.closed?.code).toBe(4001);
+	});
+});
+
+describe('renaming', () => {
+	it('renames in the lobby, announces it, and keeps names unique', async () => {
+		const { players } = await setupRoom(['Alice', 'Bob']);
+		const [alice, bob] = players;
+		bob.client.send({ type: 'rename', username: '  Robert   the  Bruce ' });
+		const s = await alice.client.state((st) => st.players.some((p: any) => p.id === bob.playerId && p.username === 'Robert the Bruce'));
+		expect(s.players.find((p: any) => p.id === bob.playerId).username).toBe('Robert the Bruce');
+		await alice.client.next((m) => m.type === 'chat' && m.msg.kind === 'system' && m.msg.text === 'Bob is now Robert the Bruce');
+
+		bob.client.send({ type: 'rename', username: 'alice' });
+		await bob.client.next((m) => m.type === 'notice' && /taken/.test(m.text));
+		bob.client.send({ type: 'rename', username: '   ' });
+		await bob.client.next((m) => m.type === 'notice' && /pick a name/.test(m.text));
+	});
+
+	it('refuses renames mid-game, by message or by rejoining, so a name cannot carry the word', async () => {
+		const { roomId, players } = await setupRoom(['Alice', 'Bob']);
+		const { drawer, guessers, word } = await startDrawing(players);
+		guessers[0].client.send({ type: 'rename', username: word });
+		await guessers[0].client.next((m) => m.type === 'notice' && /in the lobby/.test(m.text));
+		const again = await post(`/rooms/${roomId}/join`, { username: word, token: drawer.token });
+		expect(again.status).toBe(200);
+		await inRoom(roomStub(roomId), async (obj) => {
+			expect(Object.values(obj.state.players).map((p: any) => p.username).sort()).toEqual(['Alice', 'Bob']);
+		});
+	});
+
+	it('rate-limits renames', async () => {
+		const { players } = await setupRoom(['Alice', 'Bob']);
+		for (let i = 0; i < 5; i++) players[1].client.send({ type: 'rename', username: `Bob${i}` });
+		await players[1].client.next((m) => m.type === 'notice' && /Slow down/.test(m.text));
 	});
 });
 
