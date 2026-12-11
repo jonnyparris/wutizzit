@@ -214,6 +214,25 @@ describe('renaming', () => {
 		});
 	});
 
+	it('refuses a new join mid-round whose name spells the word', async () => {
+		const { roomId, players } = await setupRoom(['Alice', 'Bob']);
+		const { word } = await startDrawing(players);
+		const sneaky = await post(`/rooms/${roomId}/join`, { username: `the ${word}!`, spectate: true });
+		expect(sneaky.status).toBe(400);
+		const numbered = await post(`/rooms/${roomId}/join`, { username: word.toUpperCase(), numberIfTaken: true });
+		expect(numbered.status).toBe(400);
+		const fine = await post(`/rooms/${roomId}/join`, { username: 'Cara' });
+		expect(fine.status).toBe(200);
+	});
+
+	it('announces a lobby rename that comes from rejoining with a token', async () => {
+		const { roomId, players } = await setupRoom(['Alice', 'Bob']);
+		const again = await post(`/rooms/${roomId}/join`, { username: 'Bobby', token: players[1].token });
+		expect(again.body.username).toBe('Bobby');
+		await players[0].client.state((st) => st.players.some((p: any) => p.username === 'Bobby'));
+		await players[0].client.next((m) => m.type === 'chat' && m.msg.text === 'Bob is now Bobby');
+	});
+
 	it('rate-limits renames', async () => {
 		const { players } = await setupRoom(['Alice', 'Bob']);
 		for (let i = 0; i < 5; i++) players[1].client.send({ type: 'rename', username: `Bob${i}` });

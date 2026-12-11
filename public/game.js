@@ -1981,6 +1981,7 @@ class GameClient {
 		e.addBotBtn.addEventListener('click', () => this.openAddBot());
 		e.botModal.addEventListener('close', () => this.onBotModalClosed());
 		e.nameModal.addEventListener('close', () => this.onRenameClosed());
+		$('rename-cancel-btn').addEventListener('click', () => e.nameModal.close('cancel'));
 		$('rename-shuffle-btn').addEventListener('click', () => {
 			e.nameInput.value = randomName();
 			e.nameInput.focus();

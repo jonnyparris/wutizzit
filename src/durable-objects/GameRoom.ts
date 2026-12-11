@@ -365,7 +365,11 @@ export class GameRoomObject extends DurableObject<Env> {
 			const existing = s.order.map((id) => s.players[id]).find((p) => p.token === input.token);
 			if (existing) {
 				// Names only change in the lobby: mid-round, a name could carry the secret word.
-				if (s.phase === 'lobby' && existing.username !== username && !nameTaken(username, existing.id)) existing.username = username;
+				if (s.phase === 'lobby' && existing.username !== username && !nameTaken(username, existing.id)) {
+					if (existing.seen) this.system(`${existing.username} is now ${username}`);
+					existing.username = username;
+					this.broadcastState();
+				}
 				await this.commit();
 				return { ok: true, playerId: existing.id, token: existing.token, roomId: s.roomId, username: existing.username };
 			}
@@ -380,6 +384,10 @@ export class GameRoomObject extends DurableObject<Env> {
 		const spectate = input.spectate === true && !agent;
 		if (spectate && this.spectatorIds().length >= LIMITS.maxSpectators) return { ok: false, status: 409, error: 'Too many people are watching this room.' };
 		if (!spectate && this.playerIds().length >= LIMITS.maxPlayers) return { ok: false, status: 409, error: 'Room is full. You can still watch.' };
+		// Mid-round, everyone sees a newcomer's name: don't let someone who saw the word (a watcher, or
+		// a guesser who left and came back) spell it out. Stricter than containsWord, as for the drawer's chat.
+		const word = s.phase === 'drawing' ? normalizeGuess(s.round?.word ?? '') : '';
+		if (word.length >= 3 && normalizeGuess(username).includes(word)) return { ok: false, status: 400, error: 'Pick a different name for this round.' };
 		if (nameTaken(username)) {
 			if (input.numberIfTaken !== true) return { ok: false, status: 409, error: 'That username is taken in this room.' };
 			// Room for a space and three digits. There are fewer people than numbers, so one is free.

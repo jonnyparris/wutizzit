@@ -18,6 +18,15 @@ async function player(name, mobile = false) {
   page.name = name;
   return page;
 }
+// An invite we can't use (here: a room that's gone) shows Join and Watch for that room, not Create.
+const x = await player('Late');
+await x.goto(`${BASE}/room/ZZZZZ9`);
+await x.waitForSelector('#home-error:not(.hidden)');
+assert(await x.isVisible('#invite-banner') && await x.isVisible('#watch-room-btn'), 'invite fallback offers Join and Watch');
+assert(await x.isHidden('#create-room-btn'), 'invite fallback hides Create');
+await x.context().close();
+errors.splice(0); // the 404 for the gone room is expected
+
 const a = await player('Alice');
 await a.goto(BASE);
 await a.fill('#username-input', 'Alice');
@@ -35,7 +44,7 @@ assert(await b.isHidden('#home-screen'), 'invite link skips the home screen');
 // The name is changed from the lobby.
 await b.click('[data-rename]');
 await b.fill('#rename-input', 'Bob');
-await b.click('#name-modal button[value="save"]');
+await b.press('#rename-input', 'Enter'); // Enter saves (Cancel is not the default button)
 await a.waitForFunction(() => window.wutizzit.state?.players.some((p) => p.username === 'Bob'));
 await b.waitForFunction(() => localStorage.getItem('wutizzit:name') === 'Bob');
 const c = await player('Cara', true);

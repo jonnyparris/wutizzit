@@ -260,7 +260,8 @@
 					<button type="button" id="rename-shuffle-btn" class="btn btn-secondary px-3" title="Random name" aria-label="Pick a random name"><svg class="icon"><use href="#i-shuffle" /></svg></button>
 				</div>
 				<div class="mt-5 flex justify-end gap-2">
-					<button value="cancel" formnovalidate class="btn btn-ghost">Cancel</button>
+					<!-- type=button: Enter in the name field must press Save, not the first button. -->
+					<button type="button" id="rename-cancel-btn" class="btn btn-ghost">Cancel</button>
 					<button value="save" class="btn btn-primary">Save</button>
 				</div>
 			</form>
