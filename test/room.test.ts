@@ -225,12 +225,32 @@ describe('renaming', () => {
 		expect(fine.status).toBe(200);
 	});
 
+	it('checks the numbered name against the word too', async () => {
+		const { roomId, players } = await setupRoom(['Alice', 'Bob']);
+		// Five choices from five words: "Level 2" is always one of them.
+		players[0].client.send({ type: 'start', words: ['Level 2', 'apple', 'rocket', 'house', 'cactus'], settings: { wordChoiceCount: 5 } });
+		const choosing = await players[0].client.state((st) => st.phase === 'choosing');
+		const drawer = players.find((p) => p.playerId === choosing.round.drawerId)!;
+		const view = await drawer.client.state((st) => st.phase === 'choosing');
+		drawer.client.send({ type: 'choose', index: view.round.choices.indexOf('Level 2') });
+		await drawer.client.state((st) => st.phase === 'drawing');
+		expect((await post(`/rooms/${roomId}/join`, { username: 'Level' })).status).toBe(200);
+		const numbered = await post(`/rooms/${roomId}/join`, { username: 'Level', numberIfTaken: true });
+		expect(numbered.status).toBe(400);
+	});
+
 	it('announces a lobby rename that comes from rejoining with a token', async () => {
 		const { roomId, players } = await setupRoom(['Alice', 'Bob']);
 		const again = await post(`/rooms/${roomId}/join`, { username: 'Bobby', token: players[1].token });
 		expect(again.body.username).toBe('Bobby');
 		await players[0].client.state((st) => st.players.some((p: any) => p.username === 'Bobby'));
 		await players[0].client.next((m) => m.type === 'chat' && m.msg.text === 'Bob is now Bobby');
+		// A taken name keeps the old one, with no announcement.
+		players[0].client.clear();
+		const taken = await post(`/rooms/${roomId}/join`, { username: 'alice', token: players[1].token });
+		expect(taken.body.username).toBe('Bobby');
+		await sleep(100);
+		expect(players[0].client.messages.some((m) => m.type === 'chat' && /is now/.test(m.msg.text))).toBe(false);
 	});
 
 	it('rate-limits renames', async () => {

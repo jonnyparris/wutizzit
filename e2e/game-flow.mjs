@@ -25,7 +25,9 @@ await x.waitForSelector('#home-error:not(.hidden)');
 assert(await x.isVisible('#invite-banner') && await x.isVisible('#watch-room-btn'), 'invite fallback offers Join and Watch');
 assert(await x.isHidden('#create-room-btn'), 'invite fallback hides Create');
 await x.context().close();
-errors.splice(0); // the 404 for the gone room is expected
+// The 404 for the gone room is expected; anything else from that page is not.
+const unexpected = errors.splice(0).filter((e) => !/status of 404/.test(e));
+assert(!unexpected.length, `invite fallback errors: ${unexpected.join('; ')}`);
 
 const a = await player('Alice');
 await a.goto(BASE);
@@ -47,6 +49,13 @@ await b.fill('#rename-input', 'Bob');
 await b.press('#rename-input', 'Enter'); // Enter saves (Cancel is not the default button)
 await a.waitForFunction(() => window.wutizzit.state?.players.some((p) => p.username === 'Bob'));
 await b.waitForFunction(() => localStorage.getItem('wutizzit:name') === 'Bob');
+// Cancel keeps the name.
+await b.click('[data-rename]');
+await b.fill('#rename-input', 'Nope');
+await b.click('#rename-cancel-btn');
+assert(!(await b.evaluate(() => document.querySelector('#name-modal').open)), 'Cancel closes the rename dialog');
+await b.waitForTimeout(300);
+assert(!(await a.evaluate(() => window.wutizzit.state.players.some((p) => p.username === 'Nope'))), 'Cancel does not rename');
 const c = await player('Cara', true);
 await c.addInitScript(() => localStorage.setItem('wutizzit:name', 'Cara'));
 await c.goto(roomUrl);
