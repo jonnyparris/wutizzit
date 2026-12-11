@@ -18,6 +18,17 @@ async function player(name, mobile = false) {
   page.name = name;
   return page;
 }
+// An invite we can't use (here: a room that's gone) shows Join and Watch for that room, not Create.
+const x = await player('Late');
+await x.goto(`${BASE}/room/ZZZZZ9`);
+await x.waitForSelector('#home-error:not(.hidden)');
+assert(await x.isVisible('#invite-banner') && await x.isVisible('#watch-room-btn'), 'invite fallback offers Join and Watch');
+assert(await x.isHidden('#create-room-btn'), 'invite fallback hides Create');
+await x.context().close();
+// The 404 for the gone room is expected; anything else from that page is not.
+const unexpected = errors.splice(0).filter((e) => !/status of 404/.test(e));
+assert(!unexpected.length, `invite fallback errors: ${unexpected.join('; ')}`);
+
 const a = await player('Alice');
 await a.goto(BASE);
 await a.fill('#username-input', 'Alice');
@@ -27,15 +38,35 @@ const roomUrl = a.url();
 console.log('room', roomUrl);
 await a.waitForSelector('#players-list li');
 
+// Invite links go straight into the room, no home screen, under a saved or random name.
 const b = await player('Bob');
 await b.goto(roomUrl);
-await b.waitForSelector('#invite-banner:not(.hidden)');
-await b.fill('#username-input', 'Bob');
-await b.click('#join-room-btn');
+await b.waitForSelector('#game-screen:not(.hidden)');
+assert(await b.isHidden('#home-screen'), 'invite link skips the home screen');
+// The name is changed from the lobby.
+await b.click('[data-rename]');
+await b.fill('#rename-input', 'Bob');
+await b.press('#rename-input', 'Enter'); // Enter saves (Cancel is not the default button)
+await a.waitForFunction(() => window.wutizzit.state?.players.some((p) => p.username === 'Bob'));
+await b.waitForFunction(() => localStorage.getItem('wutizzit:name') === 'Bob');
+// Cancel keeps the name.
+await b.click('[data-rename]');
+await b.fill('#rename-input', 'Nope');
+await b.click('#rename-cancel-btn');
+assert(!(await b.evaluate(() => document.querySelector('#name-modal').open)), 'Cancel closes the rename dialog');
+await b.waitForTimeout(300);
+assert(!(await a.evaluate(() => window.wutizzit.state.players.some((p) => p.username === 'Nope'))), 'Cancel does not rename');
 const c = await player('Cara', true);
+await c.addInitScript(() => localStorage.setItem('wutizzit:name', 'Cara'));
 await c.goto(roomUrl);
-await c.fill('#username-input', 'Cara');
-await c.click('#join-room-btn');
+await c.waitForSelector('#game-screen:not(.hidden)');
+// A saved name that's taken in the room gets a number instead of a question.
+const d = await player('Bob again');
+await d.addInitScript(() => localStorage.setItem('wutizzit:name', 'Bob'));
+await d.goto(roomUrl);
+await a.waitForFunction(() => window.wutizzit.state?.players.some((p) => p.username === 'Bob 2'));
+assert((await d.evaluate(() => localStorage.getItem('wutizzit:name'))) === 'Bob', 'numbered name is not saved');
+await d.click('#leave-room-btn');
 await a.waitForFunction(() => document.querySelectorAll('#players-list li').length === 3);
 await a.screenshot({ path: `${OUT}/lobby.jpg`, type: 'jpeg', quality: 60 });
 

@@ -21,13 +21,15 @@ It runs entirely on Cloudflare Workers and Durable Objects.
 
 ## How to play
 
-1. Pick a name and create a room. Send the link (or the 6-character code) to your friends.
+1. Pick a name and create a room. Send the link (or the 6-character code) to your friends. The
+   link takes them straight into the room. They can change their name in the lobby.
 2. The host picks the settings and starts the game once at least 2 players are in.
 3. Each turn, the drawer chooses one of a few words and has a set time to draw it.
 4. Everyone else types guesses into the chat. The faster you guess, the more you score.
 5. After the last round, the results screen shows the podium.
 
-Only want to watch? Open the room link and click **Watch**, or click **Just watch** in the lobby.
+Only want to watch? Click **Just watch** in the lobby. If the room is full, the link offers **Watch**
+instead.
 To watch the bots play each other, create a room, click **Just watch**, add 2 to 4 bots and start.
 
 <table>
