@@ -253,6 +253,15 @@ describe('renaming', () => {
 		expect(players[0].client.messages.some((m) => m.type === 'chat' && /is now/.test(m.msg.text))).toBe(false);
 	});
 
+	it('shares the rename rate limit between the message and token rejoins', async () => {
+		const { roomId, players } = await setupRoom(['Alice', 'Bob']);
+		const names: string[] = [];
+		for (let i = 0; i < 5; i++) names.push((await post(`/rooms/${roomId}/join`, { username: `Bob${i}`, token: players[1].token })).body.username);
+		expect(names).toEqual(['Bob0', 'Bob1', 'Bob2', 'Bob2', 'Bob2']);
+		players[1].client.send({ type: 'rename', username: 'Robert' });
+		await players[1].client.next((m) => m.type === 'notice' && /Slow down/.test(m.text));
+	});
+
 	it('rate-limits renames', async () => {
 		const { players } = await setupRoom(['Alice', 'Bob']);
 		for (let i = 0; i < 5; i++) players[1].client.send({ type: 'rename', username: `Bob${i}` });

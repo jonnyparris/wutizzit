@@ -888,7 +888,9 @@ class GameClient {
 				throw new Error(data.error || 'Could not join the room.');
 			}
 			// Keep the name they chose, not the numbered one this room needed.
-			if (!invite || data.username === username) store.set('wutizzit:name', username);
+			// Rejoining with a token can keep the old name (taken, mid-game): save what the room has.
+			if (!invite) store.set('wutizzit:name', data.username ?? username);
+			else if (data.username === username) store.set('wutizzit:name', username);
 			this.setInviteMode(null);
 			session.set(roomId, data.token);
 			this.roomId = roomId;
